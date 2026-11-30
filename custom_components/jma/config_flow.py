@@ -234,8 +234,10 @@ class JmaConfigFlow(ConfigFlow, domain=DOMAIN):
             self._area = user_input[CONF_AREA]
             await self.async_set_unique_id(self._area)
             self._abort_if_unique_id_configured()
-            if self._async_current_entries(include_ignore=False):
-                return await self.async_step_location()  # a second place: it may be somewhere else than the home
+            home = (self.hass.config.latitude, self.hass.config.longitude)
+            if self._async_current_entries(include_ignore=False) or not in_japan(*home):
+                # a second place may be somewhere else than the home; a home outside Japan cannot be the place
+                return await self.async_step_location()
             return await self.async_step_confirm()  # the first entry follows the home
         options = []
         try:
@@ -258,12 +260,14 @@ class JmaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_location(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Where this place is: Home Assistant's home, or a point of its own (offered from the second entry on)."""
         errors: dict[str, str] = {}
+        home = (self.hass.config.latitude, self.hass.config.longitude)
         if user_input is not None:
             location, errors = read_location(user_input)
+            if not errors and location is None and not in_japan(*home):
+                errors = {"base": "home_outside_japan"}  # JMA's data covers Japan: the home cannot be the place
             if not errors:
                 self._location, self._stations = location, None
                 return await self.async_step_confirm()
-        home = (self.hass.config.latitude, self.hass.config.longitude)
         return self.async_show_form(step_id="location", errors=errors,
                                     data_schema=vol.Schema(location_fields(False, *home)))
 

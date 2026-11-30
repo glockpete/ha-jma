@@ -37,8 +37,12 @@ triggers:
 variables:
   stage: !input stage
   event: "{{ trigger.to_state.attributes }}"
-  title: "Typhoon {{ event.number_short or event.number }} {{ event.name_en }}: {{ event.stage }}"
-  message: "Closest approach {{ event.closest_km }} km at {{ event.closest_time }}."
+  title: >
+    {{ ["Typhoon", event.number_short or event.number, event.name_en or event.name_ja] | select | join(" ") }}:
+    {{ event.stage }}
+  message: >
+    {% if event.closest_km is not none %}Closest approach {{ event.closest_km }} km at {{ event.closest_time }}.
+    {%- else %}Approach stage {{ event.stage }}; no forecast track yet.{% endif %}
 conditions:
   - condition: template
     # A real event: not the state restored after a restart or a reload of the entry.

@@ -269,3 +269,20 @@ async def test_configure_without_the_station_table_keeps_the_stations(tokyo: Hom
                             location={"latitude": HACHIOJI[0], "longitude": HACHIOJI[1]})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["station_primary"] == "44132"  # accepted as they were, JMA being down
+
+
+# ---------------------------------------------------------------- review of 0.9.0: a home outside Japan
+
+async def test_a_first_entry_with_a_home_abroad_is_asked_for_its_place(tokyo: HomeAssistant, aioclient_mock) -> None:
+    hass = tokyo
+    hass.config.latitude, hass.config.longitude = 51.5, -0.12  # Home Assistant runs in London
+    mock_jma(aioclient_mock)
+    result = await _to_area(hass, "130000", AREA)
+    assert result["step_id"] == "location"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"follow_home": True, "location": {"latitude": 0, "longitude": 0}})
+    assert result["step_id"] == "location" and result["errors"] == {"base": "home_outside_japan"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"follow_home": False, "location": {"latitude": HACHIOJI[0], "longitude": HACHIOJI[1]}})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["data"]["follow_home"] is False and result["data"]["latitude"] == HACHIOJI[0]

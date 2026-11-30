@@ -150,3 +150,23 @@ def test_the_parts_and_the_designated_cities_are_where_jma_puts_them() -> None:
     assert AREA_NAMES[CLASS20_AREA["2714000"]] == "大阪府南部"  # 堺市: its wards are 大阪堺市堺区 ... in the sheet
     assert len(CLASS20_CITIES["0110000"]) == 10  # 札幌市, with 札幌清田区 (0111000)
     assert CLASS20_CITIES["0120602"] == () and CLASS20_CITIES["0410001"] == ()
+
+
+# ---------------------------------------------------------------- review of 0.9.0
+
+def test_a_member_that_is_the_prefecture_word_and_a_suffix_is_not_cut_to_the_suffix() -> None:
+    """福島市 without 福島 would be "市", which every unlisted address starting with 市 would match."""
+    from custom_components.jma.parse_quake import QuakePlace
+    fukushima = QuakePlace.for_entry("福島県", "福島市", "0720100")
+    assert "福島市" in fukushima.area_members
+    assert fukushima.is_area("福島県", "市新しい観測点") is False       # not a station of the list
+    assert fukushima.is_area("福島県", "福島市新しい観測点") is True     # an unlisted station of 福島市 still counts
+    iwate = QuakePlace.for_entry("岩手県", "岩手町", next(c for c, a in CLASS20_AREA.items() if c.startswith("03")))
+    assert iwate.is_area("岩手県", "町新しい観測点") is False
+
+
+def test_a_code_without_an_area_keeps_its_own_stations(monkeypatch) -> None:
+    from custom_components.jma import parse_quake
+    monkeypatch.setattr(parse_quake, "CLASS20_AREA", {k: v for k, v in CLASS20_AREA.items() if k != "2710000"})
+    osaka = parse_quake.QuakePlace.for_entry("大阪府", "大阪市", "2710000")
+    assert osaka.area is None and osaka.cities == CLASS20_CITIES["2710000"]

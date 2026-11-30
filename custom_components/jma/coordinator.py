@@ -605,7 +605,7 @@ class TyphoonCoordinator(AlertEmitter, _JmaCoordinator[TyphoonState]):
 
     async def _fetch(self) -> TyphoonState:
         now = dt_util.utcnow()
-        body = await self.api.get_bytes(URL_TYPHOON_TARGET)
+        body = await self.api.get_bytes(URL_TYPHOON_TARGET, conditional=True)
         if body is None:
             # No storm known yet: if JMA drops the file (404) when no storm is active, that is "none".
             self._storms = {}
@@ -660,7 +660,7 @@ class WbgtCoordinator(_JmaCoordinator[WbgtState]):
             return WbgtState(None, season, self.points)
         if not season:
             return WbgtState(None, False, self.points)
-        body = await self.api.get_bytes(URL_WBGT.format(pref=self.pref))
+        body = await self.api.get_bytes(URL_WBGT.format(pref=self.pref), conditional=True)
         if body is None:
             _LOGGER.debug("wbgt: CSV not published (404)")
             return WbgtState(None, True, self.points)

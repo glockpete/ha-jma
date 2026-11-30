@@ -184,7 +184,8 @@ You can add more places the same way. Each municipality can be set up once.
 | | Location | The point the AMeDAS stations, the rain nowcast, the hourly forecast, the heat index, the typhoon and volcano distances are read for. Used when the switch above is off; it must be in Japan. |
 | Confirm | none | |
 
-**The place of an entry.** The first entry uses Home Assistant's home and follows it when it moves. From the second
+**The place of an entry.** The first entry uses Home Assistant's home and follows it when it moves, unless the home is
+outside Japan: then it is asked for its place too, and the switch cannot be left on. From the second
 entry on, set-up asks where the place is: the home, or a point on the map. The switch starts off and the map at the
 home, because a second place is most often somewhere else. The point must lie in a box round Japan (20–46° N,
 122–154.5° E); outside it the dialog says "The location must be in Japan." The warnings are always those of the
@@ -491,7 +492,7 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 |---|---|
 | `sensor.jma_<place>_typhoon` | The number of active tropical cyclones (0 is a normal value). The `storms` attribute lists each storm: position, pressure, wind, forecast track, past track, distance to your home, closest approach and approach `stage` (`none`, `notice` or `urgent`). |
 | `sensor.jma_<place>_heat_alert` | Today's heat-stroke alert for the prefecture: `none`, `alert` (熱中症警戒アラート) or `special` (熱中症特別警戒アラート). The attributes show what is issued for tomorrow and the forecast WBGT figures of the prefecture's stations. Unavailable out of season. |
-| `sensor.jma_<place>_wbgt` | Today's highest forecast heat index (WBGT), in °C, at the nearest of the Ministry of the Environment's 841 WBGT points to the home of Home Assistant, among the points of your forecast office's prefecture. It exists for every office. The attributes `station` (the point number), `station_name` and `station_km` (the distance from your home) say which point it is; `series` (3-hourly figures for three days) and `issued` come from the forecast file. Outside the Ministry's season (22 April to 21 October in 2026) nothing is requested: the state is `unknown` and `season` is `false`. |
+| `sensor.jma_<place>_wbgt` | Today's highest forecast heat index (WBGT), in °C, at the nearest of the Ministry of the Environment's 841 WBGT points to the entry's place, among the points of your forecast office's prefecture. It exists for every office. The attributes `station` (the point number), `station_name` and `station_km` (the distance from the place) say which point it is; `series` (3-hourly figures for three days) and `issued` come from the forecast file. Outside the Ministry's season (22 April to 21 October in 2026) nothing is requested: the state is `unknown` and `season` is `false`. |
 
 ### Volcanoes
 
@@ -505,7 +506,7 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 1. If the bulletin lists municipalities (JMA's affected-area list), the volcano concerns you when your municipality is
    one of them. The distance is not used.
 2. If the bulletin lists none, the volcano concerns you when it lies within the distance set under
-   [Options](#options) of Home Assistant's home. The default is 50 km. This default is this integration's choice,
+   [Options](#options) of the entry's place (Home Assistant's home unless set otherwise). The default is 50 km. This default is this integration's choice,
    not a JMA figure. The value 0 turns the distance rule off. A volcano with no coordinates in JMA's volcano list
    cannot be placed and does not count. The exception is a volcano that already counted: while the distance rule is
    on, it is kept at the level of its bulletin, without a distance, for as long as the list has no coordinates for
@@ -634,7 +635,7 @@ the level and then drops it from the list, which is not a change of activity, so
 volcano that is missing from the list, or whose bulletin no longer concerns your place, is announced as lowered to 0
 only after two polls in a row without it, so one incomplete file from JMA's server does not send a "lowered" followed
 by a "raised". One case sends nothing: a volcano that counted by distance and lies outside the distance after the
-distance option or Home Assistant's home was changed is forgotten without an event. If it comes within the distance
+distance option or the entry's place was changed is forgotten without an event. If it comes within the distance
 again at level 2 or higher, it is announced as `volcano_raised` with `old_level` 0. A bulletin that is older than the
 one the integration remembers is ignored. For a volcano that has no levels, the `old_level` and `new_level` are the
 numbers of the [table](#volcanoes), and `kind_code` says which grade it was.
@@ -732,7 +733,9 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
   again with `If-None-Match` / `If-Modified-Since`. An unchanged file then answers `304 Not Modified` with no body,
   and the integration uses the copy it kept (at most 64 files and 16 MB).
 - Two places that ask for the same file at the same moment send one request.
-- With two or more places, a file one place fetched is reused by the others for 60 seconds. The nationwide files
+- With two or more places, a file one place fetched is reused by the others for 30 seconds (half the shortest poll,
+  so no place's own next poll is answered from its last one). Only a good answer is reused: an error or a `404` is
+  asked for again. The nationwide files
   (the typhoon list, the volcano warnings and list, the nationwide forecast, `extra.xml`, the frame lists of the
   nowcast and the map layers, AMeDAS `latest_time.txt` and the heat-alert CSV) are then fetched once per round
   of polls, not once per place.
@@ -826,8 +829,8 @@ an earthquake connection had a repair issue too. Every entry now shares one conn
   is made by `scripts/build_tsunami_coast.py` (see [Contributing](CONTRIBUTING.md#the-tsunami-coast-table)).
 - **The heat index (WBGT) point is the nearest one inside your office's prefecture.** The sensor reads the file of the
   prefecture (the first two digits of the office code: the eight Hokkaido offices read `hokkaido`, the Amami office
-  reads `kagoshima`, the four Okinawa offices read `okinawa`) and takes the point nearest to the home of Home Assistant
-  from the Ministry's list of points. A home just across a prefecture border is served by a point of the office's
+  reads `kagoshima`, the four Okinawa offices read `okinawa`) and takes the point nearest to the entry's place
+  from the Ministry's list of points. A place just across a prefecture border is served by a point of the office's
   prefecture, and `station_km` says how far it is. If the file has no row for that point, or a row without a single
   figure, it tries the next two nearest.
   The Ministry publishes the figures only in its season, from the fourth Wednesday of April for 26 weeks (22 April to
@@ -969,13 +972,13 @@ Where a service states no rate limit, none is given here. The intervals in
 - State attributes stay inside your Home Assistant installation.
 - The radar-frames sensor has an attribute `home` that holds the coordinates of the entry's place (Home Assistant's
   home unless set otherwise).
-- The typhoon attributes hold the distance from your home location, and the closest point of the forecast track to
+- The typhoon attributes hold the distance from the entry's place, and the closest point of the forecast track to
   it, with its time.
-- The hourly forecast is requested from Open-Meteo for your home location, rounded to four decimals. Open-Meteo
+- The hourly forecast is requested from Open-Meteo for the entry's place, rounded to four decimals. Open-Meteo
   receives that location with each request.
-- Requests to JMA carry the map tile numbers of your home location (for the rain nowcast and the map layers) and
+- Requests to JMA carry the map tile numbers of the entry's place (for the rain nowcast and the map layers) and
   the ids of the two weather stations (for the AMeDAS files).
-- Volcano warnings are read for the whole of Japan. Your home location is compared with the volcanoes inside Home
+- Volcano warnings are read for the whole of Japan. The entry's place is compared with the volcanoes inside Home
   Assistant and is not sent. The requests name volcano codes only.
 - The diagnostics file hides the place: coordinates, area code and names, station ids and the entry title.
 

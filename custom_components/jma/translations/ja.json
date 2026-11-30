@@ -50,7 +50,8 @@
       }
     },
     "error": {
-      "outside_japan": "場所は日本国内にしてください。"
+      "outside_japan": "場所は日本国内にしてください。",
+      "home_outside_japan": "Home Assistant の自宅が日本国外です。スイッチをオフにして、地図で日本国内の地点を選んでください。"
     },
     "abort": {
       "already_configured": "この地域はすでに設定されています。",

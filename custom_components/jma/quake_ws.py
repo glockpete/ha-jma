@@ -112,6 +112,8 @@ class QuakeClient(_WarnLimited):
         self.down_since: datetime | None = dt_util.utcnow()
         self.last_message: datetime | None = None
         self.last_quake: Quake | None = None
+        # Injectable for tests; looked up at call time, so a patch of the module's asyncio.sleep works.
+        self._retry_sleep: Callable[[float], Any] = lambda seconds: asyncio.sleep(seconds)  # the catch-up's retry
         self._init_warn_limited()
 
     @callback
@@ -232,8 +234,16 @@ class QuakeClient(_WarnLimited):
         return True
 
     async def catch_up(self) -> None:
-        """Subscribed while the connection was up: what the hub replayed when it connected is fetched for this entry."""
-        await asyncio.gather(self._backfill_quakes(), self._replay_tsunami_list())
+        """Subscribed while the connection was up: what the hub replayed when it connected is fetched for this entry.
+        The tsunami list is asked for again every TSUNAMI_RETRY_S until it answers (as the hub does for a connection),
+        or a replay by the hub got there first; the catch-up ends with the entry (async_subscribe's release)."""
+        await asyncio.gather(self._backfill_quakes(), self._catch_up_tsunami())
+
+    async def _catch_up_tsunami(self) -> None:
+        while not await self._replay_tsunami_list():
+            await self._retry_sleep(TSUNAMI_RETRY_S)
+            if self.tsunami.replayed:
+                return
 
 
 async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> Any | None:
