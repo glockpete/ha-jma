@@ -286,7 +286,7 @@ class CountingApi:
     async def get_json(self, url, params=None):
         return await self._hit(url)
 
-    async def get_bytes(self, url):
+    async def get_bytes(self, url, conditional=False):
         return await self._hit(url)
 
     async def get_text(self, url, params=None):

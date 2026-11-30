@@ -215,3 +215,50 @@ async def test_two_entries_ask_for_the_nationwide_files_once(tokyo: HomeAssistan
     assert shared.users == 1
     assert await hass.config_entries.async_unload(second.entry_id)
     assert SHARED_KEY not in hass.data[DOMAIN]
+
+
+# ---------------------------------------------------------------- review of 0.9.0
+
+async def test_an_error_or_a_404_is_never_reused() -> None:
+    """A 503 of JMA or a tile not on the CDN yet (404) is asked for again by the next entry, not served for 30 s."""
+    shared = SharedHttp()
+    shared.users = 2
+    class Failing(JmaApi):
+        status = 503
+        calls = 0
+
+        async def _request(self, url: str, params: Any, conditional: bool) -> tuple[int, bytes]:
+            self.calls += 1
+            return self.status, b"error"
+
+    for status in (503, 404):
+        api = Failing(None, shared)  # type: ignore[arg-type]
+        api.status = status
+        await api._get(URL, None)
+        await api._get(URL, None)
+        assert api.calls == 2 and not shared.fresh, status
+
+
+def test_the_reuse_window_is_under_the_shortest_poll_and_monotonic() -> None:
+    from custom_components.jma.const import INTERVAL_WARNINGS
+    assert FRESH_S * 2 <= INTERVAL_WARNINGS.total_seconds()  # an entry's own next poll never finds its answer
+    clock = {"t": 1000.0}
+    shared = SharedHttp(now=lambda: clock["t"])
+    shared.users = 2
+    shared.keep_fresh(("u", "None", False), 200, b"x")
+    clock["t"] += FRESH_S - 1
+    assert shared.fresh_answer(("u", "None", False)) == (200, b"x")
+    clock["t"] += 2
+    assert shared.fresh_answer(("u", "None", False)) is None
+
+
+async def test_get_bytes_can_be_conditional(hass: HomeAssistant, aioclient_mock) -> None:
+    """The typhoon list and the WBGT file are fetched with get_bytes (a 404 is "none"); they keep their validators."""
+    shared = SharedHttp()
+    api = JmaApi(async_get_clientsession(hass), shared)
+    aioclient_mock.get(URL, content=b"csv", headers={"ETag": '"w"'})
+    assert await api.get_bytes(URL, conditional=True) == b"csv"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(URL, status=HTTPStatus.NOT_MODIFIED)
+    assert await api.get_bytes(URL, conditional=True) == b"csv"
+    assert _sent(aioclient_mock)[0]["If-None-Match"] == '"w"'

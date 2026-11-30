@@ -14,11 +14,11 @@ and the project uses [semantic versioning](https://semver.org/).
   `千代田区 / Chiyoda City (1310100)`, from the `enName` already in JMA's area list.
 - **Fewer requests.** A file sent with an `ETag` or a `Last-Modified` header is asked for again conditionally, and a
   `304 Not Modified` answer uses the kept copy. All places share one HTTP layer: a request for a file another place
-  is already fetching is joined, and with two or more places a file is reused for 60 seconds, so the nationwide files
+  is already fetching is joined, and with two or more places a good answer is reused for 30 seconds, so the nationwide files
   (typhoons, volcanoes, the nationwide forecast, `extra.xml`, the frame lists, `latest_time.txt`, the heat-alert CSV)
   are fetched once per round of polls. Diagnostics show the counts under `http`.
-- **A place of its own for every entry.** The first entry uses Home Assistant's home and follows it, as before. From
-  the second entry on, set-up asks whether the place is the home or a point on the map (inside Japan). Options and
+- **A place of its own for every entry.** The first entry uses Home Assistant's home and follows it, as before
+  (a home outside Japan is asked for a place in Japan instead). From the second entry on, set-up asks whether the place is the home or a point on the map (inside Japan). Options and
   Reconfigure can change it. The AMeDAS stations, the rain nowcast, キキクル and the rain outlook, the Open-Meteo hourly
   forecast, the heat-index point, the typhoon distance and the volcano distance all read the entry's place. An entry
   with a place of its own does not reload when the home moves. A place changed under Options with the station ids

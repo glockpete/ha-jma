@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.jma.const import DOMAIN, URL_P2P_HISTORY, URL_P2P_TSUNAMI
 from custom_components.jma.parse_quake import QuakePlace
-from custom_components.jma.quake_ws import HUB_KEY, QuakeClient, QuakeHub, async_subscribe
+from custom_components.jma.quake_ws import HUB_KEY, TSUNAMI_RETRY_S, QuakeClient, QuakeHub, async_subscribe
 
 from .test_tsunami import _HUB_RUN, NS, _FrameSocket, _warning_bulletin, _yield_loop
 
@@ -272,11 +272,39 @@ async def test_a_catch_up_still_out_is_cancelled_with_its_entry(hass: HomeAssist
         await hass.async_block_till_done()
 
 
-async def test_the_catch_up_of_one_entry_fetches_for_that_entry_alone(hass: HomeAssistant) -> None:
+async def test_the_catch_up_of_one_entry_fetches_for_that_entry_alone_and_retries_the_list(
+        hass: HomeAssistant) -> None:
+    """A tsunami list that does not answer is asked for again every TSUNAMI_RETRY_S (review of 0.9.0: it was asked
+    once, and the entry's tsunami sensor stayed unknown until the shared connection dropped)."""
     calls: list[str] = []
-    api = _api(calls, history=[FRAME], tsunami={"not": "a list"})
-    client, _ = _client(hass, api, TOKYO)
+    answers: list[Any] = [{"not": "a list"}, {"not": "a list"}, [_warning_bulletin()]]
+
+    async def get_json(url: str, params: Any = None) -> Any:
+        calls.append(url)
+        return [FRAME] if url == URL_P2P_HISTORY else answers.pop(0)
+
+    client, _ = _client(hass, NS(session=None, get_json=get_json), TOKYO)
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        waits.append(seconds)
+
+    client._retry_sleep = wait
     with patch("custom_components.jma.quake_ws.dt_util.now", return_value=NOW):
         await client.catch_up()
-    assert client.last_quake is not None and not client.tsunami.replayed
-    assert sorted(calls) == sorted([URL_P2P_HISTORY, URL_P2P_TSUNAMI])
+    assert client.last_quake is not None and client.tsunami.replayed
+    assert calls.count(URL_P2P_HISTORY) == 1 and calls.count(URL_P2P_TSUNAMI) == 3
+    assert waits == [TSUNAMI_RETRY_S, TSUNAMI_RETRY_S]
+
+
+async def test_the_catch_up_stops_when_the_hub_has_replayed_the_list(hass: HomeAssistant) -> None:
+    calls: list[str] = []
+    api = _api(calls, tsunami={"not": "a list"})
+    client, _ = _client(hass, api, TOKYO)
+
+    async def hub_replays_meanwhile(seconds: float) -> None:
+        client.tsunami.replayed = True
+
+    client._retry_sleep = hub_replays_meanwhile
+    await client.catch_up()
+    assert calls.count(URL_P2P_TSUNAMI) == 1

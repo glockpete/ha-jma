@@ -50,7 +50,8 @@
       }
     },
     "error": {
-      "outside_japan": "The location must be in Japan."
+      "outside_japan": "The location must be in Japan.",
+      "home_outside_japan": "Home Assistant's home is outside Japan. Turn the switch off and pick the place in Japan on the map."
     },
     "abort": {
       "already_configured": "This area is already set up.",

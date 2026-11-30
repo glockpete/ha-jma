@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections import OrderedDict
 from collections.abc import Callable
-from datetime import datetime, timedelta
 from typing import Any
 
 import aiohttp
-from homeassistant.util import dt as dt_util
 
 from .const import HTTP_MAX_BODY_BYTES, USER_AGENT
 from .errors import JmaFetchError, JmaParseError
@@ -32,7 +31,9 @@ from .errors import JmaFetchError, JmaParseError
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 HEADERS = {"User-Agent": USER_AGENT}
 CHUNK_BYTES = 64 * 1024
-FRESH_S = 60  # an answer reused by the other entries for this long (only while two or more share the layer)
+# An answer reused by the other entries for this long (only while two or more share the layer). Well under the
+# shortest poll (warnings, 60 s): an entry's own next poll, which HA may run a moment early, never finds its own answer.
+FRESH_S = 30
 CONDITIONAL_MAX = 64  # answers kept for conditional GETs ...
 CONDITIONAL_MAX_BYTES = 16 * 1024 * 1024  # ... and their bytes together at most
 FRESH_MAX = 256  # answers kept for reuse at most (they go after FRESH_S anyway) ...
@@ -49,14 +50,16 @@ class SharedHttp:
     """What the entries of one Home Assistant share: validators and bodies for conditional GETs, the requests under
     way, and the answers of the last FRESH_S. `users` is the number of entries (async_shared_http)."""
 
-    def __init__(self, now: Callable[[], datetime] = dt_util.utcnow) -> None:
+    def __init__(self, now: Callable[[], float] | None = None) -> None:
         self.users = 0
-        self._now = now
+        # Monotonic: a clock step (NTP) can neither lengthen nor shorten the reuse window. Looked up at call time, so a
+        # test that freezes time.monotonic sees its frozen clock.
+        self._now: Callable[[], float] = now or (lambda: time.monotonic())
         # key -> (ETag, Last-Modified, body)
         self.validators: OrderedDict[_Key, tuple[str | None, str | None, bytes]] = OrderedDict()
         self._validator_bytes = 0
         self.inflight: dict[_Key, asyncio.Future[tuple[int, bytes]]] = {}
-        self.fresh: OrderedDict[_Key, tuple[datetime, int, bytes]] = OrderedDict()
+        self.fresh: OrderedDict[_Key, tuple[float, int, bytes]] = OrderedDict()
         self._fresh_bytes = 0
         self.not_modified = 0  # 304 answers served from the kept body (diagnostics)
         self.joined = 0  # requests answered by another entry's request or answer (diagnostics)
@@ -80,7 +83,7 @@ class SharedHttp:
         if kept is None:
             return None
         at, status, body = kept
-        if self._now() - at > timedelta(seconds=FRESH_S):
+        if self._now() - at > FRESH_S:
             del self.fresh[key]
             self._fresh_bytes -= len(body)
             return None
@@ -94,7 +97,7 @@ class SharedHttp:
             self._fresh_bytes -= len(old[2])
         self.fresh[key] = (self._now(), status, body)
         self._fresh_bytes += len(body)
-        limit = self._now() - timedelta(seconds=FRESH_S)
+        limit = self._now() - FRESH_S
         while self.fresh and (len(self.fresh) > FRESH_MAX or self._fresh_bytes > FRESH_MAX_BYTES
                               or next(iter(self.fresh.values()))[0] < limit):
             _key_out, (_at, _status, dropped) = self.fresh.popitem(last=False)
@@ -136,7 +139,8 @@ class JmaApi:
             raise
         else:
             under_way.set_result(answer)
-            shared.keep_fresh(key, *answer)
+            if answer[0] == 200:  # an error or a 404 (a tile not on the CDN yet) is asked for again, never reused
+                shared.keep_fresh(key, *answer)
             return answer
         finally:
             if shared.inflight.get(key) is under_way:
@@ -189,9 +193,11 @@ class JmaApi:
             chunks.append(chunk)
         return b"".join(chunks)
 
-    async def get_bytes(self, url: str) -> bytes | None:
-        """Body, or None for a 404 (a nowcast frame that aged out)."""
-        status, body = await self._get(url)
+    async def get_bytes(self, url: str, conditional: bool = False) -> bytes | None:
+        """Body, or None for a 404 (a nowcast frame that aged out). `conditional`: a file asked for again and again (the
+        typhoon list, a WBGT file) keeps its validators and body for a conditional GET, as get_text does; a tile is
+        new every frame and is not kept."""
+        status, body = await self._get(url, conditional=conditional)
         if status == 404:
             return None
         if status >= 400:

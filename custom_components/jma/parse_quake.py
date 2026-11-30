@@ -91,10 +91,11 @@ class QuakePlace:
     def for_entry(cls, pref: str | None, local_name: str | None, class20: Any) -> QuakePlace:
         """The place of an entry: the seismic area of its class20 code (JMA's code table), and the municipalities
         whose stations are its own. A code the table does not have gets no area: the prefecture scope applies."""
-        code = CLASS20_AREA.get(class20) if isinstance(class20, str) else None
-        if code is None:
+        if not isinstance(class20, str):
             return cls(pref, local_name)
-        assert isinstance(class20, str)
+        code = CLASS20_AREA.get(class20)
+        if code is None:  # no area (a city whose wards lie in two): the prefecture scope, its own stations still
+            return cls(pref, local_name, cities=CLASS20_CITIES.get(class20, ()))
         return cls(pref, local_name, AREA_NAMES[code], AREA_MEMBERS[code], code,
                    CLASS20_CITIES.get(class20, (class20,)))
 
@@ -118,8 +119,9 @@ class QuakePlace:
         station = STATIONS.get(text) if self.area_code is not None else None
         if station is not None:
             return station[0] == self.area_code
-        # JMA writes some members with the prefecture word (東京千代田区): compare without it on both sides as well
-        bare = tuple(self._without_prefecture(member) for member in self.area_members)
+        # JMA writes some members with the prefecture word (東京千代田区): compare without it on both sides as well.
+        # A member that IS the prefecture word and a suffix (福島市, 岩手町) keeps its name: "市" alone matches anything.
+        bare = tuple(b if len(b := self._without_prefecture(member)) >= 2 else member for member in self.area_members)
         return text.startswith(self.area_members) or self._without_prefecture(text).startswith(bare)
 
     def _without_prefecture(self, text: str) -> str:

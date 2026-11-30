@@ -147,3 +147,12 @@ async def test_the_set_up_lists_show_both_names(tokyo, aioclient_mock) -> None:
     result = await tokyo.config_entries.flow.async_configure(result["flow_id"], {"office": "130000"})
     areas = result["data_schema"].schema["area"].config["options"]
     assert {"value": "1310100", "label": "千代田区 / Chiyoda City (1310100)"} in areas
+
+
+async def test_typhoon_text_without_a_name_or_a_track(hass: HomeAssistant) -> None:
+    calls = await _automation(hass, "typhoon_approach.yaml")
+    await _fire(hass, "2026-09-26T03:00:01.000+00:00", event_type="typhoon_approach", stage="notice",
+                number="2632", number_short=None, name_en=None, name_ja=None, closest_km=None, closest_time=None)
+    assert calls[0].data["title"] == "Typhoon 2632: notice"
+    assert calls[0].data["message"] == "Approach stage notice; no forecast track yet."
+    assert "None" not in calls[0].data["title"] + calls[0].data["message"]
