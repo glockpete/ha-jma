@@ -85,6 +85,13 @@ async def async_get_config_entry_diagnostics(
             }
             for key, s in rt.layers.sources.items()
         },
+        # The HTTP layer every entry shares (api.py): conditional GETs and one request for a file several entries ask for.
+        "http": {
+            "entries": rt.api.shared.users,
+            "conditional_kept": len(rt.api.shared.validators),
+            "not_modified": rt.api.shared.not_modified,
+            "joined": rt.api.shared.joined,
+        } if rt.api.shared is not None else None,
         "quake": {
             "connected": rt.quake.connected,
             "down_since": rt.quake.down_since.isoformat() if rt.quake.down_since else None,

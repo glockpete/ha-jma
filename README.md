@@ -688,13 +688,26 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 | Warning outlook (JMA) | 10 minutes | `INTERVAL_TIMELINE` |
 | Heat-stroke alert (Ministry of the Environment; new files at 05, 10, 14 and 17 JST in season) | 20 minutes | `INTERVAL_HEAT_ALERT` |
 | Volcano warnings (JMA, `warning.json`; a volcano's own bulletin text is read when its report time changes) | 5 minutes | `INTERVAL_VOLCANO` |
-| Volcano list (JMA: names and coordinates) | 24 hours | `INTERVAL_VOLCANO_LIST` |
+| Volcano list (JMA: names and coordinates) | 24 hours after the last list read; a failed request is asked again at the next poll | `INTERVAL_VOLCANO_LIST` |
 | Typhoons (JMA) | 30 minutes | `INTERVAL_TYPHOON` |
 | Nationwide city forecast (JMA) | 30 minutes | `INTERVAL_JAPAN` |
 | Hourly forecast (Open-Meteo) | 60 minutes | `INTERVAL_HOURLY` |
 | Heat index (Ministry of the Environment; the file of your prefecture, in season only) | 60 minutes | `INTERVAL_WBGT` |
-| Earthquakes, early warnings and tsunami information (P2P地震情報) | Pushed. Each place keeps one WebSocket open (at most two places per home, see [Known limits](#known-limits)). The recent history and the tsunami list are read on every connect. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
+| Earthquakes, early warnings and tsunami information (P2P地震情報) | Pushed. One WebSocket for all places (see [Known limits](#known-limits)). The recent history and the tsunami list are read once on every connect and replayed to every place. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
 | Expiry of a tsunami bulletin that was never cancelled (a clock tick, not a feed) | 10 minutes, for each entry. | `TSUNAMI_TICK` in `__init__.py` |
+
+**Requests the integration saves.** Every place shares one HTTP layer:
+
+- A text or JSON file that JMA (or another service) sends with an `ETag` or a `Last-Modified` header is asked for
+  again with `If-None-Match` / `If-Modified-Since`. An unchanged file then answers `304 Not Modified` with no body,
+  and the integration uses the copy it kept (at most 64 files and 16 MB).
+- Two places that ask for the same file at the same moment send one request.
+- With two or more places, a file one place fetched is reused by the others for 60 seconds. The nationwide files
+  (the typhoon list, the volcano warnings and list, the nationwide forecast, `extra.xml`, the frame lists of the
+  nowcast and the map layers, AMeDAS `latest_time.txt` and the heat-alert CSV) are then fetched once per round
+  of polls, not once per place.
+
+The diagnostics download shows the counts under `http`.
 
 When a poll fails, the entities keep the last good data until it is older than three times the interval
 (`STALE_FACTOR`). After that they become unavailable. A feed whose file changes shape fails the same way, without
