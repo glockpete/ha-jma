@@ -154,6 +154,11 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 T = TypeVar("T")
+# Parser surprises (a ragged array, a bad time string, a field that changed its type, a number too big for a float, a
+# CSV field over the reader's limit, a structure nested too deep) next to the fetch errors: what one optional or
+# fallback read catches so it cannot take a healthy feed down with it.
+PAYLOAD_ERRORS: tuple[type[Exception], ...] = (
+    JmaError, KeyError, IndexError, TypeError, ValueError, OverflowError, csv.Error, AttributeError, RecursionError)
 # Raised alerts: (event type, payload) to the event entity.
 type FireCallback = Callable[[str, dict[str, Any]], None]
 
@@ -231,10 +236,9 @@ class _JmaCoordinator(DataUpdateCoordinator[T], Generic[T]):
             self.first_try = dt_util.utcnow()
         try:
             data = await self._fetch()
-        except (JmaError, KeyError, IndexError, TypeError, ValueError, OverflowError, csv.Error, AttributeError) as err:
-            # Parser surprises (a ragged array, a bad time string, a field that changed its type, a number
-            # too big for a float, a CSV field over the reader's limit) get the same keep-last-good
-            # treatment as fetch errors instead of HA's immediate unavailable and a traceback in the log.
+        except PAYLOAD_ERRORS as err:
+            # Parser surprises get the same keep-last-good treatment as fetch errors instead of HA's immediate
+            # unavailable and a traceback in the log.
             self._failed_polls += 1
             if not isinstance(err, JmaError):
                 # Once per run of failures, not once per poll: the feed repeats the same surprise every interval.
@@ -310,7 +314,7 @@ class ForecastCoordinator(_JmaCoordinator[ForecastBundle]):
         try:
             overview, overview_time = parse_overview(
                 await self.api.get_json(URL_OVERVIEW.format(office=self.cfg.office)))
-        except JmaError as err:
+        except PAYLOAD_ERRORS as err:  # optional: an odd overview never takes the forecast down
             _LOGGER.debug("overview unavailable: %s", err)
         return ForecastBundle(forecast, overview, overview_time)
 
@@ -342,7 +346,7 @@ class AmedasCoordinator(_JmaCoordinator[Observation]):
             data = await self.api.get_json(
                 URL_AMEDAS_POINT.format(station=station, ymd=ymd, hh=hh))
             obs = parse_point(data, station)
-        except JmaError as err:
+        except PAYLOAD_ERRORS as err:  # one odd station file never hides the other station
             _LOGGER.debug("amedas %s: %s", station, err)
             self.station_error[station] = str(err)
             return None
@@ -402,8 +406,9 @@ class WarningsCoordinator(AlertEmitter, _JmaCoordinator[WarningsState]):
             self._stale = stale_bulletins(xml, self.cfg.office, area.control_times)
             self.xml_ok = now
             self.xml_error = None
-        except JmaError as err:
-            self.xml_error = str(err)
+        except PAYLOAD_ERRORS as err:  # the XML cross-check is a fallback: it never fails the r8 poll
+            _LOGGER.debug("extra.xml check: %r", err)
+            self.xml_error = str(err) or type(err).__name__
 
     def _hold_if_suspect(self, area: AreaWarnings) -> None:
         """A partial or older file would be diffed into 'cleared' then 'issued' again (a second
@@ -703,7 +708,7 @@ class HeatAlertCoordinator(AlertEmitter, _JmaCoordinator[HeatAlertState]):
             table = await self.api.get_json(URL_AMEDAS_TABLE)
             names = tuple(name for name in station_names_from_table(
                 table, (self.cfg.station_primary, self.cfg.station_secondary)) if name)
-        except (JmaError, AttributeError, TypeError) as err:
+        except PAYLOAD_ERRORS as err:
             _LOGGER.debug("heat alert: no station names yet: %s", err)
             return
         self.station_names = names
@@ -750,6 +755,8 @@ class HeatAlertCoordinator(AlertEmitter, _JmaCoordinator[HeatAlertState]):
             found = (name, bulletin)
             break
         self._missing = {k: v for k, v in self._missing.items() if now - v < timedelta(hours=1)}
+        # A file name is only ever asked for on its own day and the next: older ones are forgotten.
+        self._warned = {k for k in self._warned if today - k[0] <= timedelta(days=1)}
         if found is not None and (self._held is None or found[1].report_time > self._held[1].report_time):
             self._held = found
             events = new_alerts(found[1], today, self._memory)
@@ -829,14 +836,13 @@ class VolcanoCoordinator(AlertEmitter, _JmaCoordinator[VolcanoState]):
             return
         try:
             volcanoes = parse_volcano_list(await self.api.get_json(URL_VOLCANO_LIST))
-        except (JmaError, KeyError, IndexError, TypeError, ValueError, AttributeError) as err:
+        except PAYLOAD_ERRORS as err:
+            # The day is counted from the last list READ, not the last attempt: a failure is asked again next poll.
             _LOGGER.debug("volcano list unavailable, the last one is kept: %s", err)
-        else:
-            if volcanoes:  # an answer without a row does not replace a list already in hand
-                self._volcanoes = volcanoes
-        # asked again at the next poll while there is no list at all (also after an answer without a row), once a day
-        # after one has been read
-        self._volcanoes_at = now if self._volcanoes else None
+            return
+        if volcanoes:  # an answer without a row does not replace a list already in hand, and is asked again
+            self._volcanoes = volcanoes
+            self._volcanoes_at = now
 
     async def _headline(self, code: str, report_time: str, sem: asyncio.Semaphore) -> str | None:
         """The headline of one bulletin, from its own file; None when it cannot be had now (asked again next poll)."""
@@ -845,7 +851,7 @@ class VolcanoCoordinator(AlertEmitter, _JmaCoordinator[VolcanoState]):
             return cached[1]
         try:
             headline = parse_headline(await _limited(sem, self.api.get_json, URL_VOLCANO_WARNING.format(code=code)))
-        except (JmaError, KeyError, IndexError, TypeError, ValueError, AttributeError) as err:
+        except PAYLOAD_ERRORS as err:
             _LOGGER.debug("volcano %s: no headline: %s", code, err)
             return None
         self._headlines[code] = (report_time, headline)
@@ -950,7 +956,7 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         url, parse = self.SOURCES[key]
         try:
             self.sources[key].ok(parse(await self.api.get_json(url)), now)
-        except (JmaError, KeyError, IndexError, TypeError, ValueError) as err:
+        except PAYLOAD_ERRORS as err:
             self.sources[key].fail(err)
             _LOGGER.debug("layers %s: %s", key, err)
 
@@ -975,7 +981,7 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         try:
             levels = await asyncio.gather(
                 *(self._risk_level(frame, e) for e in KIKIKURU_ELEMENTS.values()))
-        except JmaError as err:
+        except PAYLOAD_ERRORS as err:  # a frame without a key or an odd tile: キキクル fails alone
             self._kikikuru.fail(err)
             _LOGGER.debug("kikikuru: %s", err)
             return
@@ -1008,7 +1014,7 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)
         try:
             bands = await asyncio.gather(*(self._rasrf_band(f, sem) for f in frames))
-        except JmaError as err:
+        except PAYLOAD_ERRORS as err:  # the rain outlook fails alone
             self._rain.fail(err)
             _LOGGER.debug("rain outlook: %s", err)
             return

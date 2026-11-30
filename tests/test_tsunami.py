@@ -987,7 +987,7 @@ async def test_run_end_to_end_live_frame_then_reconnect_gives_one_event(hass, fr
     async def quick_sleep(seconds, *a, **k):  # the reconnect backoff; the freezer would never return
         await real_sleep(0)
 
-    with patch("custom_components.jma.quake_ws.asyncio.sleep", new=quick_sleep):
+    with patch.object(qc, "_retry_sleep", new=quick_sleep):
         task = asyncio.ensure_future(REAL_RUN(qc))
         await _yield_loop(100)  # connection 1: the frame is handled, its list (empty) has answered
         assert [t for t, _ in rec.events] == ["tsunami"] and calls.count(URL_P2P_TSUNAMI) == 1
@@ -1213,14 +1213,13 @@ async def test_run_retry_exists_on_every_connection_not_only_the_first(hass, fre
     real_sleep = asyncio.sleep
 
     async def instant(seconds: float) -> None:
-        waits.append(seconds)
-        await real_sleep(0)
-
-    async def quick_backoff(seconds, *a, **k):  # the reconnect backoff; the freezer would never return
+        # The same injectable wait serves the reconnect backoff (1, 2, 4 ... s): only the list retry is recorded.
+        if seconds == TSUNAMI_RETRY_S:
+            waits.append(seconds)
         await real_sleep(0)
 
     qc._retry_sleep = instant
-    with patch("custom_components.jma.quake_ws.asyncio.sleep", new=quick_backoff):
+    if True:  # (was the reconnect-backoff patch; `instant` covers it)
         task = asyncio.ensure_future(REAL_RUN(qc))
         await _yield_loop(100)  # connection 1 has its (empty) list: nothing to retry
         assert calls.count(URL_P2P_TSUNAMI) == 1 and waits == [] and rec.events == []
@@ -1294,7 +1293,7 @@ async def test_a_connection_that_drops_at_once_cancels_its_list_and_the_next_one
     async def quick_backoff(seconds, *a, **k):
         await real_sleep(0)
 
-    with patch("custom_components.jma.quake_ws.asyncio.sleep", new=quick_backoff):
+    with patch.object(qc, "_retry_sleep", new=quick_backoff):
         task = asyncio.ensure_future(REAL_RUN(qc))
         await _yield_loop(300)
     assert calls.count(URL_P2P_HISTORY) == 2

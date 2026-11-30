@@ -8,6 +8,7 @@ their triggers during startup, so an event fired earlier would be missed or woul
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.components.event import EventEntity
@@ -39,6 +40,7 @@ class JmaAlerts(JmaEntity, EventEntity):
         self._queue: list[tuple[str, dict[str, Any]]] = []
         self._started = False
         self._flushing: asyncio.Task[None] | None = None
+        self._unsub_alerts: Callable[[], None] | None = None
 
     @property
     def available(self) -> bool:
@@ -47,17 +49,44 @@ class JmaAlerts(JmaEntity, EventEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, signal_alert(self._entry_id), self._enqueue))
+        self._listen()
         self.async_on_remove(async_at_started(self.hass, self._on_started))
         # the unload of the entry waits for the queue before it removes this entity (__init__.py async_unload_entry)
         extra = self.runtime.extra
         extra["alerts_drain"] = self.async_drain
-        self.async_on_remove(lambda: extra.pop("alerts_drain", None))
+        extra["alerts_reopen"] = self._listen
+        self.async_on_remove(self._teardown)
+
+    @callback
+    def _listen(self) -> None:
+        """Take alerts from the dispatcher (again, after an unload that failed)."""
+        if self._unsub_alerts is None:
+            self._unsub_alerts = async_dispatcher_connect(self.hass, signal_alert(self._entry_id), self._enqueue)
+
+    @callback
+    def _stop_listening(self) -> None:
+        if self._unsub_alerts is not None:
+            self._unsub_alerts()
+            self._unsub_alerts = None
+
+    @callback
+    def _teardown(self) -> None:
+        """Removed (unloaded, disabled or deleted): nothing may write the state of this entity any more."""
+        extra = self.runtime.extra
+        extra.pop("alerts_drain", None)
+        extra.pop("alerts_reopen", None)
+        self._stop_listening()
+        self._queue.clear()
+        if self._flushing is not None and not self._flushing.done():
+            self._flushing.cancel()
+        self._flushing = None
 
     async def async_drain(self) -> None:
-        """Wait until the events already queued have been written. Before Home Assistant has started the queue is
-        held on purpose (and its alerts are not marked announced either), so there is nothing to wait for."""
+        """The unload: stop taking alerts, then wait until the events already queued have been written (an alert sent
+        meanwhile would otherwise keep the drain going, or be written after the entity is gone). Before Home Assistant
+        has started the queue is held on purpose (and its alerts are not marked announced either), so there is nothing
+        to wait for."""
+        self._stop_listening()
         if not self._started:
             return
         self._kick()

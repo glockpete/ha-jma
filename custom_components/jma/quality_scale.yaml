@@ -44,7 +44,7 @@ rules:
 
   # Gold
   devices: done  # entity.py: one service device per entry with manufacturer, model, sw_version and configuration_url
-  diagnostics: done  # diagnostics.py: coordinates, area, names, station ids and title redacted, also inside error text
+  diagnostics: done  # diagnostics.py: coordinates (exact and rounded, also as URL query parameters), area, names, station ids and title redacted, also inside error text
   discovery:
     status: exempt
     comment: A web service, not a device on the network; there is nothing to discover.

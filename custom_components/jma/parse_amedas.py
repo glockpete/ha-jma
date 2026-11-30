@@ -92,9 +92,12 @@ def point_file_parts(latest: datetime) -> tuple[str, str]:
 
 
 def _reading(value: Any) -> bool:
-    """A usable value: present and a finite number (JSON 1e400 parses to inf, and an int can be too big)."""
+    """A usable value: present and a finite number (JSON 1e400 parses to inf, and an int can be too big). JSON
+    true / false are ints to Python and not readings."""
+    if value is None or isinstance(value, bool):
+        return False
     try:
-        return value is not None and math.isfinite(value)
+        return math.isfinite(value)
     except (TypeError, OverflowError):
         return False
 
@@ -151,7 +154,7 @@ def parse_point(data: Any, station: str) -> Observation:
                 if flag == 0 and _reading(value):
                     values[field_name] = value
                     values[f"{field_name}_time"] = extreme_time(when, row.get(time_element))
-    except (KeyError, TypeError, ValueError, IndexError) as err:
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as err:  # AttributeError: a row not an object
         raise JmaParseError(f"amedas point: {err!r}") from err
     return Observation(station=station, observed_at=newest, **values)
 

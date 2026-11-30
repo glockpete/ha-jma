@@ -809,10 +809,11 @@ addresses in the two P2P files in `tests/fixtures`:
   stations with the ward (`千葉中央区中央港`). Its `local_*` values stay unknown.
 - **Split areas** whose name does not end in `市`, `区`, `町` or `村` (city, ward, town or village) never match.
   There are 84 of these in the 1,805, for example `仙台市東部` (eastern Sendai).
-- A name **inside a longer name** in the same prefecture also matches the longer one's stations, so `local_*` can
-  be too high. There are 23 such pairs in the list, for example `相馬市` (0720900) inside `南相馬市` (0721200), and
-  `大阪市` (2710000) inside `東大阪市` (2722700).
-- About 1,300 of those addresses match at least one area in the list. The others match none (for example about
+- An address must **start with** the name, after a leading prefecture word (`福島`, `福島県`) and, for Tokyo, the
+  word `伊豆` (P2P writes `伊豆大島町` for `大島町`). So a name inside a longer name is not that municipality:
+  `相馬市` (0720900) does not match the stations of `南相馬市` (0721200), nor `大阪市` (2710000) those of `東大阪市`
+  (2722700). Up to 0.8.0 the 23 such pairs in the list matched, and `local_*` could be too high.
+- About 1,300 of those addresses (1,301 of 1,504) match at least one area in the list. The others match none (for example about
   two thirds of the roughly 100 Kanagawa addresses match none).
 - For the early warning (`eew`), the prefecture of an area is compared as P2P writes it. It is not verified
   whether P2P writes a prefecture or a forecast-region name for Hokkaido, Okinawa or the Amami islands: the tests
@@ -931,7 +932,8 @@ Where a service states no rate limit, none is given here. The intervals in
 - **Download diagnostics.** Go to **Settings > Devices & services**, open the integration, select the three dots
   and select **Download diagnostics**. The file holds the health and the last error of each feed. Your
   coordinates, the area code, the area names, both station ids and the entry title are redacted. This includes
-  error messages, where the x and y numbers of a map tile are replaced too. The office code stays.
+  error messages, where the x and y numbers of a map tile and any `latitude=` / `longitude=` value in a URL (the
+  hourly forecast's request, rounded to four decimals) are replaced too. The office code stays.
 - **Check the feed-problem sensor.** `binary_sensor.jma_<place>_feed_problem` watches the main feeds: warnings
   (with the XML cross-check), AMeDAS observations (and each of the two stations), the hourly forecast, the rain
   nowcast, the daily forecast, the volcano warnings and the earthquake connection. Each feed's attribute shows

@@ -9,8 +9,8 @@ municipality (the Japanese name chosen at set-up). Three tiers, each inside the 
   area        only for the 23 special wards of Tokyo (東京都２３区): the point is the area-level row of the
               23 wards, or its address starts with the name of one of the wards. An entry that has an area is
               scoped to it (its events follow the area); every other entry is scoped to the prefecture;
-  local       the point's `addr` holds the local name.
-Addresses are compared as text (`in`, `startswith`, `==`), never as a pattern.
+  local       the point's `addr`, with a leading prefecture word removed or not, STARTS with the local name.
+Addresses are compared as text (`startswith`, `==`, after NFKC), never as a pattern.
 """
 
 from __future__ import annotations
@@ -36,6 +36,10 @@ _LOGGER = logging.getLogger(__name__)
 WARNED_MAX = 200  # event ids remembered as warned about (clock far behind)
 ALERTED_MAX = 256  # EEW event ids remembered as alerted (the oldest go first)
 ALERTED_KEEP = timedelta(hours=6)  # ... and for how long at most
+# Words P2P writes in front of a municipality name to tell it from another of the same name, by prefecture: the 大島町
+# of Tokyo is "伊豆大島町差木地" (counted over the two P2P samples in tests/fixtures). The prefecture word is removed by
+# itself (QuakePlace._without_prefecture).
+ADDRESS_QUALIFIERS: dict[str, tuple[str, ...]] = {"東京都": ("伊豆",)}
 
 
 def prefecture_for_office(office: Any) -> str | None:
@@ -101,16 +105,31 @@ class QuakePlace:
         text = _nfkc(addr)
         if text == _nfkc(self.area):
             return True
-        for prefix in (self.pref, short_prefecture(self.pref)):
-            if text.startswith(prefix):
-                text = text[len(prefix):]
-                break
-        return text.startswith(self.area_members)
+        return self._without_prefecture(text).startswith(self.area_members)
+
+    def _without_prefecture(self, text: str) -> str:
+        """`text` with a leading prefecture word ("東京都" or "東京") removed, else as it is."""
+        if self.pref is not None:
+            for prefix in (self.pref, short_prefecture(self.pref)):
+                if text.startswith(prefix):
+                    return text[len(prefix):]
+        return text
 
     def is_local(self, point_pref: Any, addr: Any) -> bool:
+        """A point at the entry's municipality: its address STARTS with a form of the local name, as written or with
+        a leading prefecture word removed ("熊本美里町永富" is 美里町). `startswith`, not `in`: 相馬市 is not
+        南相馬市原町区. Both are tried because the word before the name may also be the city of a ward ("熊本南区" is
+        熊本市南区, written without its 市)."""
         if not self.is_pref(point_pref) or not isinstance(addr, str):
             return False
-        return any(form in addr for form in local_forms(self.local_name))
+        forms = tuple(_nfkc(form) for form in local_forms(self.local_name))
+        if not forms:
+            return False
+        text = _nfkc(addr)
+        candidates = [text, self._without_prefecture(text)]
+        for qualifier in ADDRESS_QUALIFIERS.get(self.pref or "", ()):
+            candidates += [c[len(qualifier):] for c in candidates if c.startswith(qualifier)]
+        return any(candidate.startswith(forms) for candidate in candidates)
 
 
 def parse_p2p_time(value: str | None) -> datetime | None:
@@ -182,11 +201,34 @@ def _scale_as_sent(value: Any) -> Any:
     return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
+SCALE_MAX = 70  # 震度7: the highest scale code P2P sends
+
+
+def _number(value: Any) -> int | float | None:
+    """A finite number (as sent) that is not P2P's -1 for 'unknown'; bools, strings, lists and NaN / ±Infinity are
+    not."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:  # an int of 400 digits
+        return None
+    return value if finite and value != -1 else None
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def parse_551(msg: Any, place: QuakePlace) -> Quake | None:
     if not isinstance(msg, dict) or msg.get("code") != 551:
         return None
-    quake = msg.get("earthquake") or {}
-    hypo = quake.get("hypocenter") or {}
+    quake = _object(msg.get("earthquake"))
+    hypo = _object(quake.get("hypocenter"))
     in_pref: list[int] = []
     in_area: list[int] = []
     local: list[int] = []
@@ -201,17 +243,19 @@ def parse_551(msg: Any, place: QuakePlace) -> Quake | None:
             in_area.append(scale)
         if place.is_local(point.get("pref"), point.get("addr")):
             local.append(scale)
+    depth = _number(hypo.get("depth"))
+    max_scale = _scale(quake.get("maxScale"))
     return Quake(
         id=str(msg.get("id") or msg.get("_id") or ""),
-        time=parse_p2p_time(quake.get("time")),
-        issue_type=(msg.get("issue") or {}).get("type"),
-        hypocenter=_pos(hypo.get("name")),
-        magnitude=_pos(hypo.get("magnitude")),
-        depth=_pos(hypo.get("depth")),
-        max_scale=_pos(quake.get("maxScale")),
+        time=parse_p2p_time(_text(quake.get("time"))),
+        issue_type=_text(_object(msg.get("issue")).get("type")),
+        hypocenter=_text(hypo.get("name")),
+        magnitude=_number(hypo.get("magnitude")),
+        depth=None if depth is None else int(depth),
+        max_scale=max_scale if max_scale is not None and 0 <= max_scale <= SCALE_MAX else None,  # -1: unknown
         pref_max_scale=max(in_pref) if in_pref else None,
         local_scale=max(local) if local else None,
-        domestic_tsunami=quake.get("domesticTsunami"),
+        domestic_tsunami=_text(quake.get("domesticTsunami")),
         pref=place.pref,
         local_name=place.local_name,
         area=place.area,
@@ -242,9 +286,15 @@ class QuakeTracker:
         # quake is three or more reports). A rise of the prefecture alone, for an entry that has an area,
         # is none of these: feed() returns None for it unless the local figure or the epicentre is news.
         self.last_change: str | None = None
+        # The merged picture of the quake the last feed() was about (None when that message was not a new 551):
+        # also when feed() returned None, so a later bulletin with fewer points never hides what an earlier one said.
+        self.merged: Quake | None = None
 
-    def feed(self, msg: Any) -> Quake | None:
-        quake = parse_551(msg, self.place)
+    def feed(self, msg: Any, quake: Quake | None = None) -> Quake | None:
+        """`quake`: parse_551 of `msg` when the caller already has it (it is not parsed twice)."""
+        self.merged = None
+        if quake is None:
+            quake = parse_551(msg, self.place)
         if quake is None or not quake.id or quake.id in self._seen:
             return None
         self._seen[quake.id] = None
@@ -268,6 +318,7 @@ class QuakeTracker:
         )
         self._merged.pop(key, None)  # evict by last update: re-inserting moves it to the end
         self._merged[key] = merged
+        self.merged = merged
         while len(self._merged) > 50:
             self._merged.pop(next(iter(self._merged)))
         if before is None:

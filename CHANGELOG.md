@@ -7,6 +7,34 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Fixed
 
+- **Diagnostics: the home coordinates no longer leak through an Open-Meteo error.** The hourly forecast asks for the
+  home rounded to four decimals, and a failed request kept that URL in `last_error`. The rounded values and any
+  `latitude=` / `longitude=` (or `lat=` / `lon=`) query parameter are now redacted like the exact ones.
+- **Last earthquake: a later bulletin no longer wipes the figures of an earlier one.** The epicentre bulletin
+  (`Destination`) has no points, and the sensor showed its empty prefecture, area and local values. The sensor now
+  shows the merged picture of the quake, as the `earthquake` event already did. A magnitude, depth or maximum
+  intensity that is not a finite number (text, true / false, NaN, a list) is read as unknown.
+- **Earthquake: a municipality name inside a longer one no longer matches.** `相馬市` matched the stations of
+  `南相馬市`, and `大阪市` those of `東大阪市` (23 such pairs), so `local_*` could be too high. An address must now start
+  with the name, after the prefecture word. See *Known limits*.
+- **Events: an alert can no longer be written to a removed entity.** The unload stops the event entity taking alerts
+  before it waits for the queue, and a removed (or disabled) event entity cancels the write still under way and drops
+  its queue. An unload that fails leaves the entity taking alerts again.
+- **One odd file of an optional or fallback read no longer fails a healthy feed.** An AMeDAS station file, the
+  forecast overview, the `extra.xml` cross-check, a map-layer frame list, キキクル and the rain outlook each fail on
+  their own now, also for a file nested too deep or an object where a list was expected.
+- **Warnings: a time without an offset** in `extra.xml` or in the r8 file is read as Japan time. Before, the
+  comparison raised a `TypeError`.
+- **Earthquake connection:** a frame nested too deep for the JSON parser is dropped like any other bad frame; the time
+  a connection lasted is measured on the monotonic clock, so a clock change cannot reset the back-off; the tsunami-list
+  retry of a connection has finished before the next connection opens.
+- **Weather: a failed forecast no longer leaves its attributes behind.** `pops_6h`, `forecast_report_time` and the
+  normal temperatures are left out while the forecast is failing, like the day's condition already was.
+- **Volcano: a failed volcano list is asked for again at the next poll.** One failed request held the list for a day.
+- **AMeDAS and forecast: true / false are not numbers.** A JSON `true` read as 1.
+- **Memory:** the unlisted map colours logged once each, and the heat-alert files warned about once, are now bounded
+  (256 colours; files of today and yesterday).
+
 - **Volcano: a restart no longer sends a false `volcano_lowered`.** While JMA's volcano list could not be read (after
   a start of Home Assistant or a reload), or had no coordinates for a volcano, a remembered volcano whose bulletin
   names no municipality was counted as gone. It left the sensor, and after two polls a false `volcano_lowered` was

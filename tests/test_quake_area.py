@@ -161,7 +161,8 @@ def test_is_area_is_startswith_not_in_and_differs_from_is_local() -> None:
     chiyoda = _chiyoda()
     minato = QuakePlace.for_entry("東京都", "港区", "1310300")
     inside = "東京八王子市港区町"
-    assert minato.is_local("東京都", inside) is True       # the local match is `in` (documented)
+    assert minato.is_local("東京都", inside) is False      # the local match is a prefix match too
+    assert minato.is_local("東京都", "東京港区芝") is True    # ... after the prefecture word
     assert chiyoda.is_area("東京都", inside) is False       # the area match is a prefix match
     assert chiyoda.is_area("東京都", "東京港区芝") is True    # any ward counts for the area, not only the entry's own
 
