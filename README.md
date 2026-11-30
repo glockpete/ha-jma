@@ -44,6 +44,7 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
   - [When the home moves](#when-the-home-moves)
   - [When JMA cannot be reached](#when-jma-cannot-be-reached)
 - [Use it in automations](#use-it-in-automations)
+  - [Blueprints](#blueprints)
 - [Entities](#entities)
   - [Volcanoes](#volcanoes)
   - [Disabled and diagnostic entities](#disabled-and-diagnostic-entities)
@@ -177,7 +178,7 @@ You can add more places the same way. Each municipality can be set up once.
 
 | Dialog | Field | Help text under the field |
 |---|---|---|
-| JMA forecast office | Forecast office (府県予報区) | The prefecture-level forecast office that publishes the forecast and warnings for your area. |
+| JMA forecast office | Forecast office (府県予報区). Each office is listed with its Japanese and English names and its code, for example `東京都 / Tokyo (130000)`; each municipality of the next dialog likewise, for example `千代田区 / Chiyoda City (1310100)`. | The prefecture-level forecast office that publishes the forecast and warnings for your area. |
 | Warnings area | Ward / municipality for warnings (市区町村) | The ward or municipality the warnings are read for, from the list of that forecast office. |
 | Where is this place? (from the second entry on) | Use Home Assistant's home | On: the place moves with the home set in Settings. Off: the point on the map is used. |
 | | Location | The point the AMeDAS stations, the rain nowcast, the hourly forecast, the heat index, the typhoon and volcano distances are read for. Used when the switch above is off; it must be in Japan. |
@@ -425,6 +426,26 @@ automation:
             Heat-stroke alert for {{ trigger.to_state.attributes.day }}
             ({{ trigger.to_state.attributes.grade }}).
 ```
+
+### Blueprints
+
+Four ready-made automation blueprints are in [`blueprints/automation/jma`](blueprints/automation/jma). Select
+**Import** to add one to Home Assistant (it opens **Settings > Automations & scenes > Blueprints** through
+my.home-assistant.io), or copy the file to `blueprints/automation/jma/` in your configuration folder. Then select
+**Create automation** on the blueprint, pick the alerts entity of your place (`event.jma_<place>_alerts`) and the
+actions to run.
+
+| Blueprint | Runs your actions when | Inputs besides the alerts entity and the actions | Import |
+|---|---|---|---|
+| [Earthquake early warning (緊急地震速報)](blueprints/automation/jma/eew.yaml) | An early warning names your seismic area (for example `東京都２３区`), or its forecast intensity rises. | Lowest forecast intensity (any, 震度3 … 震度6弱) | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fglockpete%2Fha-jma%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fjma%2Feew.yaml) |
+| [Level 4 and 5 weather warnings](blueprints/automation/jma/warning_level.yaml) | A warning of the lowest level or above is issued or rises to it; optionally also one already in force when Home Assistant starts. | Lowest level (2–5, default 4), also at start (default on) | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fglockpete%2Fha-jma%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fjma%2Fwarning_level.yaml) |
+| [Rain arriving](blueprints/automation/jma/rain_arriving.yaml) | The nowcast forecasts rain of 1 mm/h or more within the minutes you choose while it is dry now. | At most this many minutes ahead (5–30) | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fglockpete%2Fha-jma%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fjma%2Frain_arriving.yaml) |
+| [Typhoon approach](blueprints/automation/jma/typhoon_approach.yaml) | A storm's approach stage for your place rises to the stage you choose or above. | Lowest stage (notice or urgent) | [Import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fglockpete%2Fha-jma%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fjma%2Ftyphoon_approach.yaml) |
+
+Your actions can use three variables: `title` and `message` (a ready-made text) and `event` (every field of the
+event, see [Events](#events)), for example `message: "{{ message }}"` in a `notify` action. An automation made
+from a blueprint does not run for the state the event entity gets back after a restart or a reload. The early
+warning blueprint is a convenience, not a safety system: do not rely on it alone.
 
 ### Test your automations
 

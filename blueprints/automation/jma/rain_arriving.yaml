@@ -1,0 +1,51 @@
+blueprint:
+  name: JMA rain arriving
+  description: >
+    Runs your actions when the rain nowcast forecasts rain of 1 mm/h or more at the place within 30 minutes while it
+    is dry now. It fires once per rain episode.
+  domain: automation
+  source_url: https://github.com/glockpete/ha-jma/blob/main/blueprints/automation/jma/rain_arriving.yaml
+  input:
+    alerts:
+      name: JMA alerts entity
+      description: The event entity of the place (event.jma_<place>_alerts).
+      selector:
+        entity:
+          filter:
+            - integration: jma
+              domain: event
+    max_minutes:
+      name: At most this many minutes ahead
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 30
+          step: 5
+          unit_of_measurement: min
+    notify:
+      name: Actions
+      description: >
+        What to do. The variables `title` and `message` hold a ready-made text, and `event` holds every field of
+        the event (see the README of JMA Weather (Unofficial), Events).
+      selector:
+        action: {}
+mode: single
+triggers:
+  - trigger: state
+    entity_id: !input alerts
+variables:
+  max_minutes: !input max_minutes
+  event: "{{ trigger.to_state.attributes }}"
+  title: "Rain in {{ event.minutes }} minutes"
+  message: "Up to {{ event.mmh_upper }} mm/h from {{ event.time }}."
+conditions:
+  - condition: template
+    # A real event: not the state restored after a restart or a reload of the entry.
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state != "unavailable"
+         and trigger.to_state.state not in ["unavailable", "unknown"] }}
+  - condition: template
+    value_template: >
+      {{ event.event_type == "rain_arriving" and (event.minutes or 0) | int <= max_minutes | int }}
+actions: !input notify

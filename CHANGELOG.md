@@ -7,6 +7,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Added
 
+- **Automation blueprints** in `blueprints/automation/jma`: earthquake early warning, level 4 and 5 weather
+  warnings, rain arriving and typhoon approach, each with import links in the README. Actions get `title`,
+  `message` and `event`; the state restored after a restart runs nothing.
+- **Bilingual lists in the set-up dialogs:** offices and municipalities read `東京都 / Tokyo (130000)` and
+  `千代田区 / Chiyoda City (1310100)`, from the `enName` already in JMA's area list.
 - **Fewer requests.** A file sent with an `ETag` or a `Last-Modified` header is asked for again conditionally, and a
   `304 Not Modified` answer uses the kept copy. All places share one HTTP layer: a request for a file another place
   is already fetching is joined, and with two or more places a file is reused for 60 seconds, so the nationwide files

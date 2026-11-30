@@ -1,0 +1,52 @@
+blueprint:
+  name: JMA typhoon approach
+  description: >
+    Runs your actions when a tropical cyclone's approach stage for the place rises: notice (within 72 hours it passes
+    within 300 km or the place enters the storm-warning zone) or urgent (within 24 hours the place enters the zone).
+  domain: automation
+  source_url: https://github.com/glockpete/ha-jma/blob/main/blueprints/automation/jma/typhoon_approach.yaml
+  input:
+    alerts:
+      name: JMA alerts entity
+      description: The event entity of the place (event.jma_<place>_alerts).
+      selector:
+        entity:
+          filter:
+            - integration: jma
+              domain: event
+    stage:
+      name: Lowest stage
+      default: notice
+      selector:
+        select:
+          options:
+            - { label: "Notice (72 hours)", value: "notice" }
+            - { label: "Urgent (24 hours)", value: "urgent" }
+    notify:
+      name: Actions
+      description: >
+        What to do. The variables `title` and `message` hold a ready-made text, and `event` holds every field of
+        the event (see the README of JMA Weather (Unofficial), Events).
+      selector:
+        action: {}
+mode: queued
+max: 10
+triggers:
+  - trigger: state
+    entity_id: !input alerts
+variables:
+  stage: !input stage
+  event: "{{ trigger.to_state.attributes }}"
+  title: "Typhoon {{ event.number_short or event.number }} {{ event.name_en }}: {{ event.stage }}"
+  message: "Closest approach {{ event.closest_km }} km at {{ event.closest_time }}."
+conditions:
+  - condition: template
+    # A real event: not the state restored after a restart or a reload of the entry.
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state != "unavailable"
+         and trigger.to_state.state not in ["unavailable", "unknown"] }}
+  - condition: template
+    value_template: >
+      {{ event.event_type == "typhoon_approach"
+         and (event.stage == "urgent" or (stage == "notice" and event.stage == "notice")) }}
+actions: !input notify

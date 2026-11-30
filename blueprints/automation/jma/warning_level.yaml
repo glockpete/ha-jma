@@ -1,0 +1,59 @@
+blueprint:
+  name: JMA level 4 and 5 weather warnings
+  description: >
+    Runs your actions when a warning of level 4 (危険警報) or 5 (特別警報) is issued for the place's municipality, or
+    a warning rises to that level. Optionally also for one already in force when Home Assistant starts.
+  domain: automation
+  source_url: https://github.com/glockpete/ha-jma/blob/main/blueprints/automation/jma/warning_level.yaml
+  input:
+    alerts:
+      name: JMA alerts entity
+      description: The event entity of the place (event.jma_<place>_alerts).
+      selector:
+        entity:
+          filter:
+            - integration: jma
+              domain: event
+    min_level:
+      name: Lowest level
+      default: 4
+      selector:
+        number:
+          min: 2
+          max: 5
+          mode: slider
+    at_start:
+      name: Also at start
+      description: Also when such a warning is already in force when Home Assistant starts (warning_in_force).
+      default: true
+      selector:
+        boolean: {}
+    notify:
+      name: Actions
+      description: >
+        What to do. The variables `title` and `message` hold a ready-made text, and `event` holds every field of
+        the event (see the README of JMA Weather (Unofficial), Events).
+      selector:
+        action: {}
+mode: queued
+max: 10
+triggers:
+  - trigger: state
+    entity_id: !input alerts
+variables:
+  min_level: !input min_level
+  at_start: !input at_start
+  event: "{{ trigger.to_state.attributes }}"
+  title: "{{ event.name_ja }} / {{ event.name_en }} (level {{ event.new_level }})"
+  message: "{{ event.headline or event.area }}"
+conditions:
+  - condition: template
+    # A real event: not the state restored after a restart or a reload of the entry.
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state != "unavailable"
+         and trigger.to_state.state not in ["unavailable", "unknown"] }}
+  - condition: template
+    value_template: >
+      {% set types = ["warning_issued", "warning_raised"] + (["warning_in_force"] if at_start else []) %}
+      {{ event.event_type in types and (event.new_level or 0) | int >= min_level | int }}
+actions: !input notify
