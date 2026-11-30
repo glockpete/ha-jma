@@ -1,8 +1,8 @@
 blueprint:
   name: JMA earthquake early warning (緊急地震速報)
   description: >
-    Runs your actions when an earthquake early warning names an area of the place's prefecture (in the 23 wards of
-    Tokyo: the 23 wards), and again when its forecast intensity rises. Do not rely on this alone for safety.
+    Runs your actions when an earthquake early warning names the place's seismic area (地震情報／細分区域, for example
+    東京都２３区), and again when its forecast intensity rises. Do not rely on this alone for safety.
   domain: automation
   source_url: https://github.com/glockpete/ha-jma/blob/main/blueprints/automation/jma/eew.yaml
   input:
