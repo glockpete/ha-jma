@@ -1,6 +1,5 @@
-"""HA quality scale `repair-issues`: two problems a user can fix are shown on the repairs page. An entry without an
-earthquake connection (the service allows two per IP address) and an AMeDAS station that stays silent while the other
-one answers."""
+"""HA quality scale `repair-issues`: a problem a user can fix is shown on the repairs page: an AMeDAS station that stays
+silent while the other one answers. (An entry without an earthquake connection was one before every entry shared one.)"""
 
 from __future__ import annotations
 
@@ -25,75 +24,24 @@ def _issue(hass: HomeAssistant, issue_id: str) -> ir.IssueEntry | None:
 
 
 def _three_entries() -> list[MockConfigEntry]:
-    """The service allows two connections per IP address (MAX_QUAKE_SOCKETS): the third entry has none."""
+    """Three places: P2P allows two connections per IP address, and the three share one."""
     out = [MockConfigEntry(domain=DOMAIN, title="JMA Test", unique_id=AREA, data=ENTRY_DATA)]
     for area, title in (("2710000", "JMA Second"), ("2714000", "JMA Third")):
         out.append(MockConfigEntry(domain=DOMAIN, title=title, unique_id=area, data={**ENTRY_DATA, "area": area}))
     return out
 
 
-# ---------- C1: no earthquake connection ----------
+# ---------- C1: no repair issue for the earthquake connection any more ----------
 
-async def test_the_entry_without_a_quake_connection_has_a_repair_issue_until_one_is_free(
-        tokyo: HomeAssistant, aioclient_mock, caplog) -> None:
+async def test_three_entries_raise_no_earthquake_issue(tokyo: HomeAssistant, aioclient_mock, caplog) -> None:
+    """Before the shared connection a third entry had none and a `no_quake_socket` issue; now every entry has one."""
     hass = tokyo
     mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
     with caplog.at_level(logging.WARNING):
-        for e in (e1, e2, e3):
+        for e in _three_entries():
             await setup(hass, e)
-    assert "No earthquake connection for JMA Third" in caplog.text  # the log line stays
-    assert _issue(hass, f"no_quake_socket_{e1.entry_id}") is None
-    assert _issue(hass, f"no_quake_socket_{e2.entry_id}") is None
-    issue = _issue(hass, f"no_quake_socket_{e3.entry_id}")
-    assert issue is not None and issue.translation_key == "no_quake_socket"
-    assert issue.translation_placeholders == {"title": "JMA Third", "limit": "2"}
-    assert issue.is_fixable is False and issue.severity is ir.IssueSeverity.WARNING
-
-    assert await hass.config_entries.async_unload(e1.entry_id)  # a connection comes free
-    assert await hass.config_entries.async_reload(e3.entry_id)
-    await hass.async_block_till_done()
-    assert e3.runtime_data.quake.enabled
-    assert _issue(hass, f"no_quake_socket_{e3.entry_id}") is None
-
-
-async def test_the_quake_issue_goes_with_the_entry_that_has_it(tokyo: HomeAssistant, aioclient_mock) -> None:
-    hass = tokyo
-    mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
-    for e in (e1, e2, e3):
-        await setup(hass, e)
-    issue_id = f"no_quake_socket_{e3.entry_id}"
-    assert _issue(hass, issue_id) is not None
-
-    assert await hass.config_entries.async_reload(e3.entry_id)  # still no free connection: asked again
-    await hass.async_block_till_done()
-    assert _issue(hass, issue_id) is not None and not e3.runtime_data.quake.enabled
-
-    assert await hass.config_entries.async_unload(e3.entry_id)
-    await hass.async_block_till_done()
-    assert _issue(hass, issue_id) is None  # unloaded
-
-    assert await hass.config_entries.async_setup(e3.entry_id)
-    await hass.async_block_till_done()
-    assert _issue(hass, issue_id) is not None
-    await hass.config_entries.async_remove(e3.entry_id)
-    await hass.async_block_till_done()
-    assert _issue(hass, issue_id) is None  # removed
-
-
-async def test_a_freed_connection_reloads_the_waiting_entry_and_clears_its_issue(
-        tokyo: HomeAssistant, aioclient_mock) -> None:
-    hass = tokyo
-    mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
-    for e in (e1, e2, e3):
-        await setup(hass, e)
-    assert _issue(hass, f"no_quake_socket_{e3.entry_id}") is not None
-    await hass.config_entries.async_remove(e1.entry_id)  # the entry that held a connection is removed
-    await hass.async_block_till_done()
-    assert e3.runtime_data.quake.enabled
-    assert _issue(hass, f"no_quake_socket_{e3.entry_id}") is None
+    assert "No earthquake connection" not in caplog.text
+    assert [i for i in ir.async_get(hass).issues.values() if i.domain == DOMAIN] == []
 
 
 # ---------- C2: one AMeDAS station silent ----------
@@ -171,7 +119,7 @@ async def test_one_station_for_both_roles_never_raises_the_station_issue(
 # ---------- the texts ----------
 
 def test_the_issue_texts_exist_in_both_languages_with_their_placeholders() -> None:
-    wanted = {"no_quake_socket": ("{title}", "{limit}"), "station_silent": ("{station}", "{title}")}
+    wanted = {"station_silent": ("{station}", "{title}")}
     for language in ("en", "ja"):
         issues = json.loads((TRANSLATIONS / f"{language}.json").read_text(encoding="utf-8"))["issues"]
         assert set(issues) == set(wanted)

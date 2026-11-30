@@ -38,13 +38,30 @@ from custom_components.jma.parse_tsunami import (
     relevance,
     summarise,
 )
-from custom_components.jma.quake_ws import HISTORY_PARAMS, TSUNAMI_RETRY_S, QuakeClient
+from custom_components.jma.quake_ws import HISTORY_PARAMS, TSUNAMI_RETRY_S, QuakeClient, QuakeHub
 
 from .conftest import QUAKE_PLACE, mock_heat_alert, mock_jma, setup
 from .helpers import clone, load_json
 
 JST = timezone(timedelta(hours=9))
-REAL_RUN = QuakeClient.run  # taken at import, before conftest's autouse fixture replaces it
+_HUB_RUN = QuakeHub.run  # taken at import, before conftest's autouse fixture replaces it
+
+
+def hub_for(qc: QuakeClient) -> QuakeHub:
+    """A hub with `qc` its only subscriber, over `qc`'s api. A test injects waits and clocks on the client as before:
+    the hub reads `qc._retry_sleep` (when set) and `qc._monotonic` at call time."""
+    hub = QuakeHub(qc._hass, qc._api)
+    hub.down_since = qc.down_since  # the outage began when the client was built, as it did with a socket of its own
+    hub._retry_sleep = lambda seconds: getattr(qc, "_retry_sleep", lambda s: asyncio.sleep(s))(seconds)
+    hub._monotonic = lambda: qc._monotonic()
+    hub.subscribe(qc)
+    qc.hub = hub  # type: ignore[attr-defined]  # for a test that looks at the hub afterwards
+    return hub
+
+
+def REAL_RUN(qc: QuakeClient):
+    """The real connection loop, for one client (QuakeHub.run of `hub_for(qc)`)."""
+    return _HUB_RUN(hub_for(qc))
 HOME = TSUNAMI_COAST_AREA["130010"]
 HISTORY = load_json("p2p_jma_tsunami_history.json")  # newest first
 GRADE = {"Watch": "watch", "Warning": "warning", "MajorWarning": "major_warning"}
@@ -987,7 +1004,7 @@ async def test_run_end_to_end_live_frame_then_reconnect_gives_one_event(hass, fr
     async def quick_sleep(seconds, *a, **k):  # the reconnect backoff; the freezer would never return
         await real_sleep(0)
 
-    with patch.object(qc, "_retry_sleep", new=quick_sleep):
+    with patch.object(qc, "_retry_sleep", new=quick_sleep, create=True):
         task = asyncio.ensure_future(REAL_RUN(qc))
         await _yield_loop(100)  # connection 1: the frame is handled, its list (empty) has answered
         assert [t for t, _ in rec.events] == ["tsunami"] and calls.count(URL_P2P_TSUNAMI) == 1
@@ -1293,7 +1310,7 @@ async def test_a_connection_that_drops_at_once_cancels_its_list_and_the_next_one
     async def quick_backoff(seconds, *a, **k):
         await real_sleep(0)
 
-    with patch.object(qc, "_retry_sleep", new=quick_backoff):
+    with patch.object(qc, "_retry_sleep", new=quick_backoff, create=True):
         task = asyncio.ensure_future(REAL_RUN(qc))
         await _yield_loop(300)
     assert calls.count(URL_P2P_HISTORY) == 2

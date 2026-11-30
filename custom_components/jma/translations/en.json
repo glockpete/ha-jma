@@ -184,10 +184,6 @@
     }
   },
   "issues": {
-    "no_quake_socket": {
-      "title": "{title} has no earthquake connection",
-      "description": "The earthquake service (P2P地震情報) allows {limit} connections per IP address, and other JMA entries use them. {title} shows no earthquake data until one of them is removed or disabled; it then takes the free connection by itself."
-    },
     "station_silent": {
       "title": "AMeDAS station {station} is silent",
       "description": "AMeDAS station {station} has sent no observation to {title} for a while, while its other station still answers. The station may have closed or changed its id. Open Configure on the entry and enter another station id, or run Reconfigure on the entry to pick the nearest stations again."

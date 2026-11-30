@@ -75,6 +75,12 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **One earthquake connection for every place.** P2P地震情報 allows two connections per IP address, and each entry
+  used to open its own, so a third place had no earthquake, early-warning or tsunami data and a repair issue said so.
+  All entries now share one connection (and one fetch of the history and the tsunami list per connection), each with
+  its own place, trackers and memory. The `no_quake_socket` repair issue, and the reload of a waiting entry when a
+  connection came free, are gone. An entry added while the connection is up fetches the history and the tsunami list
+  for itself. The outage log is one WARNING for the shared connection, not one per entry.
 - The checks run on actions/setup-python 7.1.0, the hassfest action of 26 October 2026,
   pytest-homeassistant-custom-component 0.13.375 (Home Assistant 2026.10.4) and mypy 2.4.1.
 

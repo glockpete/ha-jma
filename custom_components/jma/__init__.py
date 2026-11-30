@@ -18,7 +18,6 @@ from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -63,7 +62,7 @@ from .memory import AlertMemory
 from .parse_amedas import station_names_from_table
 from .parse_quake import QuakePlace, prefecture_for_office
 from .parse_volcano import radius_km
-from .quake_ws import QuakeClient
+from .quake_ws import QuakeClient, async_subscribe
 from .tsunami_coast import home_regions
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,8 +70,6 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.EVENT, Platform.SENSOR, Platform.W
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 SERVICE_SIMULATE = "simulate"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
-# The earthquake service allows two WebSocket connections per IP address; one is kept open per entry.
-MAX_QUAKE_SOCKETS = 2
 TSUNAMI_TICK = timedelta(minutes=10)
 SIMULATE_SCHEMA = vol.Schema({
     vol.Required("event_type"): vol.In(EVENT_TYPES),
@@ -210,45 +207,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
         raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="jma_unreachable")
     await asyncio.gather(names_then_heat(), *(
         c.async_refresh() for c in runtime.coordinators if c is not runtime.heat_alert and c not in core))
-    # Decided before the entities exist, so the earthquake sensor starts with the right availability.
-    sockets: set[str] = hass.data.setdefault(DOMAIN, {}).setdefault("quake_sockets", set())
-    issue_id = f"no_quake_socket_{entry.entry_id}"
-    if len(sockets) < MAX_QUAKE_SOCKETS:
-        sockets.add(entry.entry_id)
-
-        @callback
-        def release_socket() -> None:
-            sockets.discard(entry.entry_id)
-            if entry.disabled_by is not None:  # a disabled entry does not set up again: its connection goes on
-                _offer_free_socket(hass)
-
-        entry.async_on_unload(release_socket)
-        ir.async_delete_issue(hass, DOMAIN, issue_id)  # a connection came free since the last setup
-    else:
-        runtime.quake.enabled = False
-        _LOGGER.warning(
-            "No earthquake connection for %s: the earthquake service allows %d connections per IP address and "
-            "%d are in use by other entries", entry.title, MAX_QUAKE_SOCKETS, MAX_QUAKE_SOCKETS)
-        # The log line is easy to miss: the repairs page tells the user why this entry has no earthquake data. It
-        # goes when the entry unloads (a reload asks again, a freed connection then lets it set up with one).
-        ir.async_create_issue(
-            hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING,
-            translation_key="no_quake_socket",
-            translation_placeholders={"title": entry.title, "limit": str(MAX_QUAKE_SOCKETS)})
-        entry.async_on_unload(lambda: ir.async_delete_issue(hass, DOMAIN, issue_id))
     entry.runtime_data = runtime
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     runtime.set_alerts_ready()  # events held from the first polls (warning_in_force, ...) go out now
-    if runtime.quake.enabled:
-        entry.async_create_background_task(hass, runtime.quake.run(), "jma p2p quake socket")
+    # Every entry shares the one earthquake connection (quake_ws.QuakeHub); the last entry to go closes it.
+    entry.async_on_unload(async_subscribe(hass, api, runtime.quake))
 
-        @callback
-        def tsunami_tick(_now: datetime) -> None:
-            """A tsunami bulletin that was never cancelled expires on the clock, not on the next message."""
-            runtime.quake.tsunami_tick(dt_util.now())
+    @callback
+    def tsunami_tick(_now: datetime) -> None:
+        """A tsunami bulletin that was never cancelled expires on the clock, not on the next message."""
+        runtime.quake.tsunami_tick(dt_util.now())
 
-        # An entry without an earthquake connection has no tsunami bulletins to expire: no timer.
-        entry.async_on_unload(async_track_time_interval(hass, tsunami_tick, TSUNAMI_TICK))
+    entry.async_on_unload(async_track_time_interval(hass, tsunami_tick, TSUNAMI_TICK))
 
     @callback
     def core_config_updated(event: Event) -> None:
@@ -267,21 +237,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
     entry.async_on_unload(hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, core_config_updated))
     entry.async_on_unload(entry.add_update_listener(_reload))
     return True
-
-
-@callback
-def _offer_free_socket(hass: HomeAssistant) -> None:
-    """A removed or disabled entry gives its earthquake connection back. An entry that was set up while both were taken
-    has none until its next setup, so as many of those as there are free connections are reloaded to take them. A
-    plain reload of an entry does not come here: it takes its own connection again when it sets up."""
-    sockets: set[str] = hass.data.get(DOMAIN, {}).get("quake_sockets", set())
-    free = MAX_QUAKE_SOCKETS - len(sockets)
-    if free <= 0:
-        return
-    waiting = [e for e in hass.config_entries.async_loaded_entries(DOMAIN) if e.entry_id not in sockets]
-    for other in waiting[:free]:
-        _LOGGER.debug("Reloading %s: an earthquake connection is free", other.title)
-        hass.config_entries.async_schedule_reload(other.entry_id)
 
 
 def _settings(entry: JmaConfigEntry) -> dict[str, Any]:
@@ -318,6 +273,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> None:
-    """The alert memory file goes with the entry, and its earthquake connection to an entry that has none."""
-    _offer_free_socket(hass)
+    """The alert memory file goes with the entry."""
     await AlertMemory(hass, entry.entry_id).async_remove()

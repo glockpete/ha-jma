@@ -1,5 +1,5 @@
-"""Hardening, lifecycle batch: Home Assistant's time zone is not Japan's, the earthquake connections follow the
-entries that remain, `jma.simulate` is one action for all entries, a malformed area list or station table is an
+"""Hardening, lifecycle batch: Home Assistant's time zone is not Japan's, every entry shares one earthquake
+connection, `jma.simulate` is one action for all entries, a malformed area list or station table is an
 abort (not "Unknown error"), and diagnostics hide the tsunami coast area."""
 
 from __future__ import annotations
@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
@@ -15,10 +16,12 @@ from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.jma.const import DOMAIN, TSUNAMI_COAST_AREA, URL_AMEDAS_TABLE, URL_AREA
 from custom_components.jma.diagnostics import REDACTED, async_get_config_entry_diagnostics
+from custom_components.jma.quake_ws import HUB_KEY
 
 from .conftest import AREA, ENTRY_DATA, LAT, LON, mock_jma, setup
 from .helpers import load_json
@@ -63,83 +66,80 @@ async def test_weather_today_is_the_japanese_day(hass: HomeAssistant, freezer, a
     assert first["datetime"].startswith(f"2026-09-{jst_day}") and first["jma_code"] == today.code
 
 
-# ---------- L2: a freed earthquake connection goes to an entry that has none ----------
+# ---------- L2: every entry shares the one earthquake connection ----------
 
 
 def _three_entries() -> list[MockConfigEntry]:
-    """The service allows two connections per IP address (MAX_QUAKE_SOCKETS): the third entry has none."""
+    """Three places: P2P allows two connections per IP address, and the three share one."""
     out = [MockConfigEntry(domain=DOMAIN, title="JMA Test", unique_id=AREA, data=ENTRY_DATA)]
     for area, title in (("2710000", "JMA Second"), ("2714000", "JMA Third")):
         out.append(MockConfigEntry(domain=DOMAIN, title=title, unique_id=area, data={**ENTRY_DATA, "area": area}))
     return out
 
 
-def _sockets(hass: HomeAssistant) -> set[str]:
-    return hass.data[DOMAIN]["quake_sockets"]
+def _hub(hass: HomeAssistant):
+    return hass.data[DOMAIN].get(HUB_KEY)
 
 
-async def test_removing_an_entry_hands_its_connection_to_the_entry_without_one(tokyo: HomeAssistant,
-                                                                                aioclient_mock) -> None:
+async def test_three_entries_share_one_connection(tokyo: HomeAssistant, aioclient_mock) -> None:
     hass = tokyo
     mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
-    for e in (e1, e2, e3):
-        await setup(hass, e)
-    assert _sockets(hass) == {e1.entry_id, e2.entry_id}
-    assert e1.runtime_data.quake.enabled and e2.runtime_data.quake.enabled and not e3.runtime_data.quake.enabled
-    second = e2.runtime_data
-
-    await hass.config_entries.async_remove(e1.entry_id)
-    await hass.async_block_till_done()
-
-    assert _sockets(hass) == {e2.entry_id, e3.entry_id}
-    assert e3.runtime_data.quake.enabled
-    assert e2.runtime_data is second  # the entry that kept its connection was not reloaded
+    entries = _three_entries()
+    with patch("custom_components.jma.quake_ws.QuakeHub.run", new=AsyncMock()) as run:
+        for e in entries:
+            await setup(hass, e)
+        hub = _hub(hass)
+        assert hub.clients == [e.runtime_data.quake for e in entries]
+        run.assert_called_once()  # one connection loop, not one per entry
+    assert not ir.async_get(hass).issues  # no repair issue: every entry has its earthquake data
 
 
-async def test_disabling_an_entry_hands_its_connection_to_the_entry_without_one(tokyo: HomeAssistant,
+async def test_removing_or_disabling_entries_keeps_the_others_on_the_connection(tokyo: HomeAssistant,
                                                                                  aioclient_mock) -> None:
     hass = tokyo
     mock_jma(aioclient_mock)
     e1, e2, e3 = _three_entries()
     for e in (e1, e2, e3):
         await setup(hass, e)
-
-    assert await hass.config_entries.async_set_disabled_by(e1.entry_id, ConfigEntryDisabler.USER)
+    hub = _hub(hass)
+    second, third = e2.runtime_data, e3.runtime_data
+    await hass.config_entries.async_remove(e1.entry_id)
+    assert await hass.config_entries.async_set_disabled_by(e2.entry_id, ConfigEntryDisabler.USER)
     await hass.async_block_till_done()
+    assert _hub(hass) is hub and hub.clients == [third.quake]
+    assert e3.runtime_data is third and second.quake not in hub.clients  # nobody else was reloaded
 
-    assert _sockets(hass) == {e2.entry_id, e3.entry_id}
-    assert e3.runtime_data.quake.enabled
 
-
-async def test_reloading_an_entry_keeps_its_connection_and_reloads_no_other(tokyo: HomeAssistant,
-                                                                             aioclient_mock) -> None:
-    """A reload frees the connection for a moment only: the entry takes it again, the third entry stays as it was."""
+async def test_a_reload_subscribes_again_to_the_same_connection(tokyo: HomeAssistant, aioclient_mock) -> None:
     hass = tokyo
     mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
-    for e in (e1, e2, e3):
+    e1, e2, _e3 = _three_entries()
+    for e in (e1, e2):
         await setup(hass, e)
-    third = e3.runtime_data
+    hub, second = _hub(hass), e2.runtime_data
     for _ in range(2):
         assert await hass.config_entries.async_reload(e1.entry_id)
         await hass.async_block_till_done()
-    assert _sockets(hass) == {e1.entry_id, e2.entry_id}
-    assert e1.runtime_data.quake.enabled and not e3.runtime_data.quake.enabled
-    assert e3.runtime_data is third
+    assert _hub(hass) is hub and hub.clients == [second.quake, e1.runtime_data.quake]
+    assert e2.runtime_data is second
 
 
-async def test_removing_the_entry_without_a_connection_reloads_nobody(tokyo: HomeAssistant, aioclient_mock) -> None:
+async def test_the_last_entry_to_go_closes_the_connection(tokyo: HomeAssistant, aioclient_mock) -> None:
     hass = tokyo
     mock_jma(aioclient_mock)
-    e1, e2, e3 = _three_entries()
-    for e in (e1, e2, e3):
+    e1, e2, _e3 = _three_entries()
+    for e in (e1, e2):
         await setup(hass, e)
-    first, second = e1.runtime_data, e2.runtime_data
-    await hass.config_entries.async_remove(e3.entry_id)
+    hub = _hub(hass)
+    task = hub.task
+    assert await hass.config_entries.async_unload(e1.entry_id)
+    assert _hub(hass) is hub and not task.cancelled()
+    assert await hass.config_entries.async_unload(e2.entry_id)
     await hass.async_block_till_done()
-    assert _sockets(hass) == {e1.entry_id, e2.entry_id}
-    assert e1.runtime_data is first and e2.runtime_data is second
+    assert _hub(hass) is None and (task.cancelled() or task.done())
+    assert await hass.config_entries.async_setup(e1.entry_id)  # the next entry opens a new one
+    await hass.async_block_till_done()
+    assert _hub(hass) is not hub and _hub(hass).clients == [e1.runtime_data.quake]
 
 
 # ---------- L3: jma.simulate is one action, registered once, for every entry with the debug option ----------

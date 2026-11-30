@@ -59,10 +59,9 @@ async def test_the_socket_sensors_follow_how_long_the_socket_has_been_down(
     qc = entry.runtime_data.quake
     assert HEALTH_QUAKE_MAX_DOWN == timedelta(minutes=10)
 
-    # connected and the connection has lasted LASTING_S (`_mark_back`, which the run loop's timer calls and which
-    # clears `down_since`): available, however long it lasts
-    qc.connected = True
-    qc._mark_back(dt_util.utcnow())
+    # connected and the connection has lasted LASTING_S (the hub's `_mark_back`, which the run loop's timer calls,
+    # clears `down_since` and tells every entry): available, however long it lasts
+    qc.connection_changed(True, None)
     await hass.async_block_till_done()
     await _minutes_pass(hass, freezer, 60)
     assert STATE_UNAVAILABLE not in _states(hass)
@@ -87,7 +86,7 @@ async def test_the_socket_sensors_follow_how_long_the_socket_has_been_down(
 
     # the connection has lasted LASTING_S: available at once, with the dispatcher's notification and no wait for the
     # timer
-    qc._mark_back(dt_util.utcnow())
+    qc.connection_changed(True, None)
     await hass.async_block_till_done()
     assert STATE_UNAVAILABLE not in _states(hass)
 
@@ -109,8 +108,7 @@ async def test_a_reconnect_inside_the_limit_never_makes_the_sensors_unavailable(
     await hass.async_block_till_done()
     for _ in range(9):  # nine minutes, a tick each
         await _minutes_pass(hass, freezer, 1)
-    qc.connected = True
-    qc._mark_back(dt_util.utcnow())  # the connection lasted LASTING_S: the outage is over
+    qc.connection_changed(True, None)  # the connection lasted LASTING_S: the outage is over
     await hass.async_block_till_done()
     await _minutes_pass(hass, freezer, 30)
 

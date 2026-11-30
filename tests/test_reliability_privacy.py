@@ -34,7 +34,7 @@ from custom_components.jma.parse_warnings import _utc, stale_bulletins
 from custom_components.jma.quake_ws import QuakeClient
 
 from .conftest import AREA, ENTRY_DATA, TITLE, mock_jma, setup
-from .test_tsunami import HOME, NS, REAL_RUN, _FrameSocket, _yield_loop
+from .test_tsunami import _HUB_RUN, HOME, NS, REAL_RUN, _FrameSocket, _yield_loop, hub_for
 
 JST = timezone(timedelta(hours=9))
 EVENT = "event.jma_chiyoda_alerts"
@@ -367,14 +367,15 @@ async def test_the_tsunami_retry_is_awaited_when_its_connection_ends(hass: HomeA
 
     qc = QuakeClient(hass, NS(session=NS(ws_connect=lambda *a, **k: _FrameSocket([], closed)), get_json=_empty),
                      lambda t, d: None, lambda: None, place=PLACE, tsunami_area=HOME)
-    qc._tsunami_retry = tsunami_retry  # type: ignore[method-assign]
+    hub = hub_for(qc)
+    hub._tsunami_retry = tsunami_retry  # type: ignore[method-assign]
     gate = asyncio.Event()
 
     async def hold(seconds: float) -> None:
         await gate.wait()
 
-    qc._retry_sleep = hold
-    task = asyncio.ensure_future(REAL_RUN(qc))
+    hub._retry_sleep = hold
+    task = asyncio.ensure_future(_HUB_RUN(hub))
     await asyncio.wait_for(started.wait(), 5)
     closed.set()
     await _yield_loop(20)

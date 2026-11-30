@@ -12,7 +12,7 @@ import pytest
 from custom_components.jma.errors import JmaParseError
 from custom_components.jma.parse_hourly import parse_hourly, wmo_condition
 from custom_components.jma.parse_nowcast import RainArming, rain_series
-from custom_components.jma.quake_ws import QuakeClient
+from custom_components.jma.quake_ws import QuakeClient, QuakeHub
 
 from .conftest import QUAKE_PLACE
 from .helpers import clone, load_json
@@ -21,9 +21,9 @@ JST = timezone(timedelta(hours=9))
 BASE = "20260926040000"
 
 # Taken at import time, before the autouse `no_quake_socket` fixture (tests/conftest.py) patches
-# QuakeClient.run to a no-op for every other test in the suite. test_socket_opens_before_history_and
-# _survives_odd_errors below restores this real implementation for its own run.
-_REAL_RUN = QuakeClient.run
+# QuakeHub.run to a no-op for every other test in the suite. test_socket_opens_before_history_and
+# _survives_odd_errors below runs this real implementation.
+_REAL_RUN = QuakeHub.run
 
 
 def _series(bands: list[int]):
@@ -179,16 +179,13 @@ class _WS:
         raise StopAsyncIteration
 
 
-async def test_socket_opens_before_history_and_survives_odd_errors(hass, monkeypatch) -> None:
+async def test_socket_opens_before_history_and_survives_odd_errors(hass) -> None:
     """The socket must open before history is replayed (aiohttp buffers what arrives
     meanwhile, the trackers dedupe the overlap), and an unexpected (non-network) error from
     ws_connect must not kill the reconnect loop for good.
 
-    Restores the real QuakeClient.run for this test only: tests/conftest.py's autouse
-    no_quake_socket fixture patches QuakeClient.run to a no-op for every other test in the suite
-    (QuakeClient.handle is driven directly there); this is the one test that exercises run()
-    itself, so it must undo that patch."""
-    monkeypatch.setattr(QuakeClient, "run", _REAL_RUN)
+    Runs the real QuakeHub.run: tests/conftest.py's autouse no_quake_socket fixture patches it to a no-op for every
+    other test in the suite (QuakeClient.handle is driven directly there)."""
     order: list[str] = []
     attempts = {"n": 0}
 
@@ -201,14 +198,15 @@ async def test_socket_opens_before_history_and_survives_odd_errors(hass, monkeyp
     async def get_json(url, params=None):  # the tsunami list, asked beside the socket loop
         return []
 
-    client = QuakeClient(hass, NS(session=NS(ws_connect=ws_connect), get_json=get_json), lambda *a: None, lambda: None,
-                         QUAKE_PLACE)
+    api = NS(session=NS(ws_connect=ws_connect), get_json=get_json)
+    hub = QuakeHub(hass, api)
+    hub.subscribe(QuakeClient(hass, api, lambda *a: None, lambda: None, QUAKE_PLACE))
 
     async def backfill() -> None:
         order.append("history")
 
-    client._backfill_quakes = backfill
-    task = asyncio.create_task(client.run())
+    hub._backfill_quakes = backfill
+    task = asyncio.create_task(_REAL_RUN(hub))
     await asyncio.sleep(1.5)  # backoff 1 s after the odd error
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):

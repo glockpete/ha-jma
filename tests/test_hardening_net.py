@@ -572,7 +572,7 @@ async def test_n6_a_new_connection_ends_the_history_still_out_from_the_last_one(
     async def quick_backoff(seconds, *a, **k):
         await real_sleep(0)
 
-    with patch.object(qc, "_retry_sleep", new=quick_backoff):
+    with patch.object(qc, "_retry_sleep", new=quick_backoff, create=True):
         task = asyncio.ensure_future(REAL_RUN(qc))
         try:
             await _yield_loop(50)
