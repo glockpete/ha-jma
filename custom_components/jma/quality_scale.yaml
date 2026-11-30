@@ -7,7 +7,7 @@ rules:
   appropriate-polling: done  # const.py INTERVAL_*: 60 s warnings, 5-60 min for the rest, matched to each feed's update rate
   brands: done  # custom_components/jma/brand/ (icon + logo, served by HA >= 2026.3 before the brands CDN); tests/test_brand.py
   common-modules: done  # coordinator.py (DataUpdateCoordinator subclasses), entity.py (JmaEntity base)
-  config-flow: done  # config_flow.py: office -> municipality -> confirm, with data_description on every field
+  config-flow: done  # config_flow.py: office -> municipality -> [location, from the second entry] -> confirm, with data_description on every field
   config-flow-test-coverage: done  # tests/test_init.py, test_hardening_lifecycle.py, test_options_flow_http.py, test_station_id_validation.py, test_reconfigure_flow.py, test_device_title.py
   dependency-transparency: done  # manifest requirements: [] (aiohttp and probatio come with Home Assistant)
   docs-actions: done  # README "Test your automations" (jma.simulate)
@@ -67,7 +67,7 @@ rules:
   entity-translations: done  # translations/en.json + ja.json entity names; translation_key on every entity
   exception-translations: done  # translations exceptions.*: jma_unreachable and the three simulate errors
   icon-translations: done  # icons.json: state and range icons, the simulate action icon
-  reconfiguration-flow: done  # config_flow.py async_step_reconfigure
+  reconfiguration-flow: done  # config_flow.py async_step_reconfigure (the place and the stations nearest to it)
   repair-issues: done  # binary_sensor.py station_silent
   stale-devices:
     status: exempt

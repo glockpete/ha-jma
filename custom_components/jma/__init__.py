@@ -29,6 +29,7 @@ from .const import (
     CONF_AREA,
     CONF_AREA_NAME_JA,
     CONF_DEBUG_SIMULATE,
+    CONF_FOLLOW_HOME,
     CONF_OFFICE,
     CONF_STATION_PRIMARY,
     CONF_STATION_SECONDARY,
@@ -58,6 +59,7 @@ from .coordinator import (
     signal_quake,
 )
 from .errors import JmaError
+from .location import entry_location, follows_home
 from .memory import AlertMemory
 from .parse_amedas import station_names_from_table
 from .parse_quake import QuakePlace, prefecture_for_office
@@ -86,6 +88,17 @@ def _legacy_name(data: Mapping[str, Any]) -> str | None:
     if isinstance(name, str) and name and name != data.get(CONF_AREA):
         return name
     return None
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
+    """1.1 -> 1.2: the place of an entry is stored (follow_home). Every entry made before it used Home Assistant's home,
+    so it keeps doing so; its unique id (the area code) and its entity ids do not change."""
+    if entry.version > 1:
+        return False  # made by a newer release: this one cannot read it
+    if entry.minor_version < 2:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_FOLLOW_HOME: entry.data.get(CONF_FOLLOW_HOME, True)}, minor_version=2)
+    return True
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -117,6 +130,7 @@ async def _simulate(call: ServiceCall) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
     data = {**entry.data, **entry.options}
+    latitude, longitude = entry_location(hass, data)
     cfg = JmaConfig(
         office=data[CONF_OFFICE],
         area=data[CONF_AREA],
@@ -124,8 +138,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
         class10=data["class10"],
         station_primary=data[CONF_STATION_PRIMARY],
         station_secondary=data[CONF_STATION_SECONDARY],
-        latitude=hass.config.latitude,
-        longitude=hass.config.longitude,
+        latitude=latitude,
+        longitude=longitude,
         volcano_radius_km=radius_km(data.get(CONF_VOLCANO_RADIUS_KM)),
     )
     api = JmaApi(async_get_clientsession(hass))
@@ -227,8 +241,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
         (Config.async_update), and the core has already stored the new values; any other change (unit system, time
         zone, name, elevation) is not ours."""
         changed = event.data or {}
-        if "latitude" not in changed and "longitude" not in changed:
-            return
+        if not follows_home(data) or ("latitude" not in changed and "longitude" not in changed):
+            return  # an entry with coordinates of its own does not move with the home
         if (hass.config.latitude, hass.config.longitude) == (cfg.latitude, cfg.longitude):
             return  # saved again with the place it already had
         _LOGGER.debug("Reloading %s: Home Assistant's home moved", entry.title)

@@ -35,6 +35,17 @@ CONF_STATION_PRIMARY: Final = "station_primary"
 CONF_STATION_SECONDARY: Final = "station_secondary"
 CONF_DEBUG_SIMULATE: Final = "debug_simulate"
 CONF_VOLCANO_RADIUS_KM: Final = "volcano_radius_km"
+# The place of an entry: Home Assistant's home (follow_home, the default and what every older entry has), or
+# its own coordinates. The form field is `location` (a LocationSelector); the entry stores the two numbers.
+CONF_FOLLOW_HOME: Final = "follow_home"
+CONF_LOCATION: Final = "location"
+CONF_LATITUDE: Final = "latitude"
+CONF_LONGITUDE: Final = "longitude"
+# What a place of its own may be: JMA's data covers Japan (the forecast offices, AMeDAS, the tiles), so a point outside
+# this box is a mistake, not a place the integration can serve. It holds every AMeDAS station (Minamitorishima 153.98 E,
+# Hateruma 24.06 N) with a margin.
+JAPAN_LAT: Final = (20.0, 46.0)
+JAPAN_LON: Final = (122.0, 154.5)
 
 BOSAI: Final = "https://www.jma.go.jp/bosai"
 URL_AREA: Final = f"{BOSAI}/common/const/area.json"

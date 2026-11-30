@@ -5,6 +5,16 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- **A place of its own for every entry.** The first entry uses Home Assistant's home and follows it, as before. From
+  the second entry on, set-up asks whether the place is the home or a point on the map (inside Japan). Options and
+  Reconfigure can change it. The AMeDAS stations, the rain nowcast, キキクル and the rain outlook, the Open-Meteo hourly
+  forecast, the heat-index point, the typhoon distance and the volcano distance all read the entry's place. An entry
+  with a place of its own does not reload when the home moves. A place changed under Options with the station ids
+  left as they were gets the stations nearest to it. Existing entries are migrated (config entry 1.2) to follow the
+  home, with their unique id and entity ids unchanged.
+
 ### Fixed
 
 - **Diagnostics: the home coordinates no longer leak through an Open-Meteo error.** The hourly forecast asks for the
