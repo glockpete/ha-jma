@@ -40,6 +40,24 @@ The script stops when a name of the PDF fits no class20 area, or fits several: a
 change the rule in `resolve_name` or say in the pull request what the PDF changed. `tests/test_tsunami_coast.py`
 makes the table again from the saved rows and `tests/fixtures/area.json` and fails if the module differs.
 
+## The seismic area table
+
+`custom_components/jma/seismic_area_data.py` is generated: the 地震情報／細分区域 (seismic area) of every class20 code and
+of every seismic intensity station, from JMA's code tables for its XML messages (個別コード表, the zip linked from
+https://xml.kishou.go.jp/tec_material.html, workbook `地震火山関連コード表.xlsx`, sheet 24). Do not edit it by hand. When
+JMA publishes a new code table, or the area list gets a new class20 code:
+
+```bash
+pip install openpyxl
+python scripts/build_seismic_areas.py --fetch-rows tests/fixtures/seismic_area_rows.json --zip-url <the _Code.zip URL>
+python scripts/build_seismic_areas.py --area tests/fixtures/area.json --write
+```
+
+The script stops when a class20 code fits no municipality of the sheet, or a municipality sits in two areas: add
+nothing to the table by hand, change the rule in `resolve` or say in the pull request what the sheet changed.
+`tests/test_seismic_areas.py` makes the module again from the saved rows and `tests/fixtures/area.json` and fails if
+it differs.
+
 ## Pull requests
 
 - Keep a change small and say what it fixes in the description.

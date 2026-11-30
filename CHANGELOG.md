@@ -90,6 +90,13 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **Earthquake scope for every place in Japan.** Earthquake events and early warnings now follow the place's seismic
+  area (地震情報／細分区域: 東京都多摩東部, 茨城県南部, 大阪府北部 ...) everywhere, not only in the 23 wards of Tokyo. The
+  area of every municipality and every seismic intensity station comes from JMA's code table (個別コード表,
+  地震火山関連コード表.xlsx), turned into `seismic_area_data.py` by the new `scripts/build_seismic_areas.py`. A station of
+  that list is placed by it, so `local_*` is known for a whole designated city and without a stored name, and
+  `東京国際空港` counts for the 23 wards. A place outside the wards of Tokyo that followed its prefecture now follows its
+  area: a quake felt only in another part of the prefecture no longer fires its `earthquake` or `eew` event.
 - **One earthquake connection for every place.** P2P地震情報 allows two connections per IP address, and each entry
   used to open its own, so a third place had no earthquake, early-warning or tsunami data and a repair issue said so.
   All entries now share one connection (and one fetch of the history and the tsunami list per connection), each with
