@@ -196,7 +196,7 @@ class JmaWeather(JmaEntity, WeatherEntity):
                          jma_name_ja=ja, jma_name_en=en, jma_text=today.text_ja,
                          temp_max=today.temp_max, temp_min=today.temp_min,
                          wind_text=today.wind_ja)
-        if rt.forecast.data:
+        if rt.forecast.data and rt.forecast.last_update_success:  # a failed forecast shows none, like `today`
             fc = rt.forecast.data.forecast
             attrs["pops_6h"] = [{"time": t.isoformat(), "pop": p} for t, p in fc.pops_6h]
             attrs["forecast_report_time"] = fc.report_time.isoformat()

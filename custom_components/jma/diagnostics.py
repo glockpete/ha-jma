@@ -29,7 +29,9 @@ def _secrets(entry: JmaConfigEntry) -> list[str]:
     """Strings that must not survive inside free text (error messages carry URLs and values)."""
     cfg = entry.runtime_data.cfg
     values = [cfg.area, cfg.area_name, cfg.class10, cfg.station_primary, cfg.station_secondary, entry.title,
-              str(cfg.latitude), str(cfg.longitude)]
+              str(cfg.latitude), str(cfg.longitude),
+              # the form the Open-Meteo request sends (parse_hourly.open_meteo_params), so its URL in an error too
+              f"{cfg.latitude:.4f}", f"{cfg.longitude:.4f}"]
     values += [str(v) for k, v in {**entry.data, **entry.options}.items() if k in TO_REDACT]
     # longest first, so a station id inside a longer value is not cut out of it first
     # Japanese area names are often only two or three characters long, so they are redacted from two characters up;
@@ -39,12 +41,16 @@ def _secrets(entry: JmaConfigEntry) -> list[str]:
 
 # The tile a failed download asked for follows from the coordinates: `.../<zoom>/<x>/<y>.png`.
 _TILE_PATH = re.compile(r"/(\d{1,2})/\d+/\d+(\.(?:png|jpg))")
+# Coordinates as query parameters (Open-Meteo: `?latitude=35.6812&longitude=139.7671`), in whatever form they were
+# rounded to: the value up to the next separator goes.
+_COORD_PARAM = re.compile(r"\b(latitude|longitude|lat|lon|lng)=[^&\s'\")]+", re.IGNORECASE)
 
 
 def _scrub(value: Any, secrets: list[str]) -> Any:
     if isinstance(value, str):
         for secret in secrets:
             value = value.replace(secret, REDACTED)
+        value = _COORD_PARAM.sub(lambda m: f"{m.group(1)}={REDACTED}", value)
         return _TILE_PATH.sub(lambda m: f"/{m.group(1)}/{REDACTED}{m.group(2)}", value)
     if isinstance(value, dict):
         return {k: _scrub(v, secrets) for k, v in value.items()}

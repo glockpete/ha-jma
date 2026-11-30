@@ -85,8 +85,9 @@ class QuakeClient:
         self.down_since: datetime | None = dt_util.utcnow()
         self.last_message: datetime | None = None
         self.last_quake: Quake | None = None
-        self._retry_sleep: Callable[[float], Any] = asyncio.sleep  # injectable for tests
-        self._monotonic: Callable[[], float] = time.monotonic  # injectable for tests
+        # Injectable for tests; looked up at call time, so a patch of the module's asyncio.sleep / time.monotonic works.
+        self._retry_sleep: Callable[[float], Any] = lambda seconds: asyncio.sleep(seconds)  # retries and the back-off
+        self._monotonic: Callable[[], float] = lambda: time.monotonic()
         self._log_state: dict[str, tuple[float, int]] = {}  # kind -> (when last warned, how many held back since)
         self._outage_warned = False  # the outage running now has had its one WARNING; the INFO ends it
         self._lasting: Callable[[], None] | None = None  # cancels the timer that ends the outage (LASTING_S)
@@ -147,13 +148,16 @@ class QuakeClient:
                     "the clock of this host looks wrong", parsed.id, parsed.time.isoformat(),
                     EEW_FUTURE_TOLERANCE_S // 60, now.isoformat())
                 return
-            if parsed and parsed.time and (
+            quake = self._quakes.feed(msg, parsed)
+            # The sensor shows the MERGED picture: a later bulletin of the same quake with fewer points (a
+            # Destination with none) does not wipe the prefecture, area or local figures an earlier one gave.
+            merged = self._quakes.merged
+            if merged and merged.time and (
                 self.last_quake is None or self.last_quake.time is None
-                or parsed.time >= self.last_quake.time
+                or merged.time >= self.last_quake.time
             ):
-                self.last_quake = parsed
+                self.last_quake = merged
                 self._on_quake()
-            quake = self._quakes.feed(msg)
             # The event follows the entry's scope: its area (23 wards of Tokyo) or, without one, its prefecture.
             if quake and quake.scope_max_scale is not None and not (
                 backfill and quake.time
@@ -282,12 +286,14 @@ class QuakeClient:
         backoff = 1
         while True:
             connected_at: datetime | None = None
+            opened_at: float | None = None  # monotonic: a wall-clock step cannot make a short connection "lasting"
             try:
                 async with self._api.session.ws_connect(
                     URL_P2P_WS, headers=HEADERS, heartbeat=30
                 ) as ws:
                     self.connected = True
                     connected_at = dt_util.utcnow()
+                    opened_at = self._monotonic()
                     self._on_quake()  # the sensor's `connected` attribute follows the socket
                     # History AFTER the socket is open: anything published while we connected is
                     # then in one or the other; id dedupe absorbs the overlap.
@@ -303,7 +309,7 @@ class QuakeClient:
                                 self.last_message = dt_util.utcnow()
                                 try:
                                     payload = json.loads(msg.data)
-                                except ValueError:
+                                except (ValueError, RecursionError):  # not JSON, or nested past the parser
                                     _LOGGER.debug("P2P socket: frame is not JSON, dropped: %.80r", msg.data)
                                     continue
                                 self._safe_handle(payload, dt_util.now(), backfill=False)
@@ -311,6 +317,8 @@ class QuakeClient:
                                 break
                     finally:
                         retry.cancel()
+                        # Waited for, so a retry cannot outlive its connection (or run on into the next one).
+                        await asyncio.gather(retry, return_exceptions=True)
                         if self._lasting is not None:
                             self._lasting()
                             self._lasting = None
@@ -325,12 +333,12 @@ class QuakeClient:
                 self._log_outage(True, "closed by the server")
             finally:
                 now = dt_util.utcnow()
-                if connected_at is not None and (now - connected_at).total_seconds() >= LASTING_S:
+                if opened_at is not None and self._monotonic() - opened_at >= LASTING_S:
                     backoff = 1
                 if self.down_since is None:
                     self.down_since = now  # a lasting connection ended the last outage; otherwise it continues
                 if self.connected:
                     self.connected = False
                     self._on_quake()
-            await asyncio.sleep(backoff)
+            await self._retry_sleep(backoff)
             backoff = min(backoff * 2, 60)

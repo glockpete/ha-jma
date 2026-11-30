@@ -20,6 +20,17 @@ from .errors import JmaParseError
 
 _LOGGER = logging.getLogger(__name__)
 _UNKNOWN_SEEN: set[tuple[int, int, int]] = set()
+# Unlisted colours logged at INFO, at most this many per process: an odd tile set (a gradient, a new palette) must not
+# grow a set for good. Past it, every new colour is a DEBUG line.
+UNKNOWN_SEEN_MAX = 256
+
+
+def first_sighting(seen: set[Any], key: Any) -> bool:
+    """True the first time `key` is seen while `seen` is not full (bounded by UNKNOWN_SEEN_MAX)."""
+    if key in seen or len(seen) >= UNKNOWN_SEEN_MAX:
+        return False
+    seen.add(key)
+    return True
 TILE_SIZE = 256  # what the JMA tile servers send (hrpns, rasrf, risk); any other size is not a tile
 # A pixel farther than this (squared RGB distance) from EVERY palette colour is unknown and reads as 0, not as the
 # nearest band: a black or grey placeholder served with HTTP 200 must not read as rain or as キキクル level 5.
@@ -59,9 +70,8 @@ def _band_of(rgba: tuple[int, int, int, int]) -> int:
         return band
     nearest = nearest_colour(RAIN_PALETTE, (r, g, b))
     band = 0 if nearest is None else RAIN_PALETTE[nearest]
-    if (r, g, b) not in _UNKNOWN_SEEN:
-        _UNKNOWN_SEEN.add((r, g, b))
-        _LOGGER.info("Unlisted nowcast colour %s mapped to band %s", (r, g, b), band)
+    log = _LOGGER.info if first_sighting(_UNKNOWN_SEEN, (r, g, b)) else _LOGGER.debug
+    log("Unlisted nowcast colour %s mapped to band %s", (r, g, b), band)
     return band
 
 

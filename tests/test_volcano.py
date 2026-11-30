@@ -823,7 +823,17 @@ async def test_names_and_coordinates_come_once_a_day_and_survive_a_failed_reques
     assert co.last_update_success is True and co.data.volcanoes[0]["name_en"] == "Asosan"  # the last list is kept
     freezer.tick(INTERVAL_VOLCANO)
     await co.async_refresh()
-    assert len(_requested(aioclient_mock, "volcano_list.json")) == 1  # a failed day is not retried every poll
+    # The day counts from the last list READ: a failed request is asked again at the next poll, not in 24 hours.
+    assert len(_requested(aioclient_mock, "volcano_list.json")) == 2
+
+    aioclient_mock.clear_requests()
+    mock_volcano(aioclient_mock, warnings=_name("503"))  # the list answers again
+    freezer.tick(INTERVAL_VOLCANO)
+    await co.async_refresh()
+    assert len(_requested(aioclient_mock, "volcano_list.json")) == 1
+    freezer.tick(INTERVAL_VOLCANO)
+    await co.async_refresh()
+    assert len(_requested(aioclient_mock, "volcano_list.json")) == 1  # read: once a day again
 
 
 async def test_without_a_volcano_list_the_names_come_from_the_bulletin_and_the_municipality_still_decides(

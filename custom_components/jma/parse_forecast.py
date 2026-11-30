@@ -103,7 +103,7 @@ def name_for(code: str | None) -> tuple[str | None, str | None]:
 
 def _num(value: Any) -> float | None:
     """A finite number, else None: JSON 1e400 parses to inf, and "nan" / "inf" strings float() happily."""
-    if value in (None, ""):
+    if value is None or value == "" or isinstance(value, bool):  # JSON true / false are not numbers here
         return None
     try:
         number = float(value)
@@ -260,5 +260,5 @@ def parse_overview(data: Any) -> tuple[str, datetime]:
             line.strip("　 ") for line in str(data["text"]).split("\n")
         ).strip()
         return text, _report_time(data["reportDatetime"])
-    except (KeyError, TypeError, ValueError) as err:
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise JmaParseError(f"overview: {err!r}") from err

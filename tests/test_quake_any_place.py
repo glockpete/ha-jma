@@ -464,11 +464,25 @@ def test_every_ward_of_a_designated_city_in_the_area_list_matches_with_and_witho
 
 def test_documented_limits_of_the_name_match_whole_designated_city_and_split_areas() -> None:
     """README, Known limits: the match is by name. An area that is a whole designated city (the agency writes its points
-    with the ward), and a split area whose name does not end in 市 / 区 / 町 / 村, match no address. A name that is
-    inside a longer municipality name also matches that municipality's points."""
+    with the ward), and a split area whose name does not end in 市 / 区 / 町 / 村, match no address."""
     assert not QuakePlace("千葉県", "千葉市").is_local("千葉県", "千葉中央区中央港")
     assert not QuakePlace("宮城県", "仙台市東部").is_local("宮城県", "仙台宮城野区五輪")
-    assert QuakePlace("福島県", "相馬市").is_local("福島県", "南相馬市原町区三島町")
+
+
+def test_a_name_inside_a_longer_municipality_name_is_not_that_municipality() -> None:
+    """The local match is a prefix match: 相馬市 is not 南相馬市, and 美里町 of Kumamoto is written after the prefecture
+    word, while the ward of a designated city is written after its city name without 市 (熊本南区)."""
+    soma = QuakePlace("福島県", "相馬市")
+    assert not soma.is_local("福島県", "南相馬市原町区三島町")
+    assert soma.is_local("福島県", "相馬市中村")
+    assert soma.is_local("福島県", "福島相馬市中村")        # after the short prefecture word
+    assert soma.is_local("福島県", "福島県相馬市中村")      # after the full one
+    assert QuakePlace("熊本県", "美里町").is_local("熊本県", "熊本美里町永富")
+    assert QuakePlace("熊本県", "熊本市南区").is_local("熊本県", "熊本南区城南町")
+    assert QuakePlace("東京都", "千代田区").is_local("東京都", "東京千代田区大手町")
+    assert QuakePlace("東京都", "港区").is_local("東京都", "東京港区芝")        # NFKC: full-width forms compare equal
+    assert QuakePlace("東京都", "港区").is_local("東京都", "ﾄｳｷｮｳ") is False
+    assert QuakePlace("東京都", None).is_local("東京都", "東京港区芝") is False   # no name: no local point
 
 
 async def test_the_config_flow_stores_the_japanese_name(tokyo: HomeAssistant, aioclient_mock) -> None:

@@ -297,9 +297,10 @@ async def _reload(hass: HomeAssistant, entry: JmaConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
     runtime = entry.runtime_data
-    # Order matters: events still queued must reach the event entity before it is removed (a removed entity writes no
-    # state), and the memory is frozen before the platforms go, because an alert decided after that reaches no entity
-    # and must not be written as announced (nor by a later delayed write of this Store over the reloaded entry's file).
+    # Order matters: the event entity stops taking alerts, and the events it still holds are written before it is
+    # removed (a removed entity writes no state; its flush task is cancelled with it). The memory is frozen before the
+    # platforms go, because an alert decided after that reaches no entity and must not be written as announced (nor by
+    # a later delayed write of this Store over the reloaded entry's file).
     drain = runtime.extra.get("alerts_drain")
     if drain is not None:
         await drain()
@@ -310,6 +311,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool
         await runtime.memory.async_flush()
     else:
         runtime.memory.unfreeze()
+        reopen = runtime.extra.get("alerts_reopen")
+        if reopen is not None:  # the event entity stays: it takes alerts again
+            reopen()
     return unloaded
 
 

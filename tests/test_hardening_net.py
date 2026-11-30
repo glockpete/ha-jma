@@ -572,7 +572,7 @@ async def test_n6_a_new_connection_ends_the_history_still_out_from_the_last_one(
     async def quick_backoff(seconds, *a, **k):
         await real_sleep(0)
 
-    with patch("custom_components.jma.quake_ws.asyncio.sleep", new=quick_backoff):
+    with patch.object(qc, "_retry_sleep", new=quick_backoff):
         task = asyncio.ensure_future(REAL_RUN(qc))
         try:
             await _yield_loop(50)
@@ -586,7 +586,8 @@ async def test_n6_a_new_connection_ends_the_history_still_out_from_the_last_one(
 
 # ---------------------------------------------------------------- N7: a flood of bad frames is not a flood of log lines
 
-_BAD_FRAME = {"code": 551, "earthquake": "x"}  # AttributeError in the parser
+# AttributeError in the EEW parser (a 551 with the same flaw is read as a quake without details since 551 hardening)
+_BAD_FRAME = {"code": 556, "issue": {"eventId": "f", "time": "2026/09/17 00:11:50"}, "earthquake": "x"}
 
 
 def test_n7_five_thousand_bad_frames_give_one_warning(caplog):

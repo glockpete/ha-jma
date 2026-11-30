@@ -41,7 +41,7 @@ from .const import (
     URL_TRNS_TILE,
 )
 from .errors import JmaParseError
-from .parse_nowcast import nearest_colour, parse_jma_time, tile_block
+from .parse_nowcast import first_sighting, nearest_colour, parse_jma_time, tile_block
 
 _LOGGER = logging.getLogger(__name__)
 _UNKNOWN_SEEN: set[tuple[str, tuple[int, int, int]]] = set()
@@ -204,9 +204,8 @@ def _level_of(rgba: tuple[int, int, int, int], palette: dict[tuple[int, int, int
         return level
     nearest = nearest_colour(palette, (r, g, b))  # None: farther than the tolerance from every palette colour
     level = 0 if nearest is None else palette[nearest]
-    if (name, (r, g, b)) not in _UNKNOWN_SEEN:
-        _UNKNOWN_SEEN.add((name, (r, g, b)))
-        _LOGGER.info("Unlisted %s colour %s mapped to level %s", name, (r, g, b), level)
+    log = _LOGGER.info if first_sighting(_UNKNOWN_SEEN, (name, (r, g, b))) else _LOGGER.debug
+    log("Unlisted %s colour %s mapped to level %s", name, (r, g, b), level)
     return level
 
 

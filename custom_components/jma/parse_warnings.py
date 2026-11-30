@@ -11,7 +11,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .const import (
@@ -28,6 +28,7 @@ from .errors import JmaParseError
 
 _LOGGER = logging.getLogger(__name__)
 ATOM = "{http://www.w3.org/2005/Atom}"
+_JST = timezone(timedelta(hours=9))
 _logged_unknown: set[str] = set()
 
 
@@ -210,10 +211,13 @@ def diff_warnings(prev: list[Warning], cur: list[Warning]) -> list[WarningChange
 
 
 def _utc(value: str) -> datetime:
+    """An aware time. A time without an offset is read as JST (as the forecast does): an aware and a naive time
+    cannot be compared, and one naive value must not make the comparison raise TypeError."""
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, ValueError) as err:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as err:
         raise JmaParseError(f"bad time {value!r}") from err
+    return when if when.tzinfo is not None else when.replace(tzinfo=_JST)
 
 
 def _utc_or_none(value: Any) -> datetime | None:
@@ -278,7 +282,10 @@ def stale_bulletins(
         if not match:
             continue
         dtc = match.group(1)
-        control = control_times.get(dtc)
-        if control is None or _utc(updated) > _utc(control) + grace:
+        when = _utc_or_none(updated)
+        if when is None:
+            continue  # an entry with an unreadable time says nothing about the r8 file
+        control = _utc_or_none(control_times.get(dtc))
+        if control is None or when > control + grace:
             stale.add(dtc)
     return sorted(stale)
