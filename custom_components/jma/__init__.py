@@ -24,7 +24,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from .api import JmaApi
+from .api import JmaApi, async_shared_http
 from .const import (
     CONF_AREA,
     CONF_AREA_NAME_JA,
@@ -142,7 +142,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
         longitude=longitude,
         volcano_radius_km=radius_km(data.get(CONF_VOLCANO_RADIUS_KM)),
     )
-    api = JmaApi(async_get_clientsession(hass))
+    # One HTTP layer for every entry: conditional GETs, and one request for a file several entries ask for (api.py).
+    shared_http, release_http = async_shared_http(hass.data.setdefault(DOMAIN, {}))
+    entry.async_on_unload(release_http)
+    api = JmaApi(async_get_clientsession(hass), shared_http)
     fire = make_fire(hass, entry.entry_id)
     # The quake part: the prefecture comes from the office code, the local name is the Japanese name of
     # the area as stored by the config flow (before 0.6: under `area_name`). Without a stored name the local

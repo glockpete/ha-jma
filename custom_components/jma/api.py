@@ -1,14 +1,29 @@
 """The only place that talks HTTP. One shared aiohttp session and the integration's own User-Agent.
 
 P2P地震情報 answers 403 to Python-urllib's default UA, so every request names itself.
+
+Two savings, both in SharedHttp (one per Home Assistant, ref-counted by the entries, see `async_shared_http`):
+
+- Conditional GETs. A text or JSON answer that came with an `ETag` or a `Last-Modified` is kept (bounded by count and
+  bytes); the next request for it sends `If-None-Match` / `If-Modified-Since`, and a `304 Not Modified` returns the
+  kept body. Tiles and other binary bodies (unique per frame) are not kept.
+- One request for the same file. A GET that is under way for the same URL and parameters is joined, not sent again;
+  and while two or more entries share the layer, an answer is reused for FRESH_S. Every entry polls the nationwide
+  files (targetTc.json, volcano/warning.json, volcano_list.json, 010000.json, extra.xml, the targetTimes_* lists,
+  latest_time.txt, alert_*.csv), so a poll round asks for each once, whatever the number of places.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections import OrderedDict
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 import aiohttp
+from homeassistant.util import dt as dt_util
 
 from .const import HTTP_MAX_BODY_BYTES, USER_AGENT
 from .errors import JmaFetchError, JmaParseError
@@ -17,23 +32,141 @@ from .errors import JmaFetchError, JmaParseError
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 HEADERS = {"User-Agent": USER_AGENT}
 CHUNK_BYTES = 64 * 1024
+FRESH_S = 60  # an answer reused by the other entries for this long (only while two or more share the layer)
+CONDITIONAL_MAX = 64  # answers kept for conditional GETs ...
+CONDITIONAL_MAX_BYTES = 16 * 1024 * 1024  # ... and their bytes together at most
+FRESH_MAX = 256  # answers kept for reuse at most (they go after FRESH_S anyway) ...
+FRESH_MAX_BYTES = 8 * 1024 * 1024  # ... and their bytes together at most
+
+type _Key = tuple[str, str, bool]  # (url, parameters, conditional)
+
+
+def _key(url: str, params: Any, conditional: bool) -> _Key:
+    return url, repr(params), conditional
+
+
+class SharedHttp:
+    """What the entries of one Home Assistant share: validators and bodies for conditional GETs, the requests under
+    way, and the answers of the last FRESH_S. `users` is the number of entries (async_shared_http)."""
+
+    def __init__(self, now: Callable[[], datetime] = dt_util.utcnow) -> None:
+        self.users = 0
+        self._now = now
+        # key -> (ETag, Last-Modified, body)
+        self.validators: OrderedDict[_Key, tuple[str | None, str | None, bytes]] = OrderedDict()
+        self._validator_bytes = 0
+        self.inflight: dict[_Key, asyncio.Future[tuple[int, bytes]]] = {}
+        self.fresh: OrderedDict[_Key, tuple[datetime, int, bytes]] = OrderedDict()
+        self._fresh_bytes = 0
+        self.not_modified = 0  # 304 answers served from the kept body (diagnostics)
+        self.joined = 0  # requests answered by another entry's request or answer (diagnostics)
+
+    def remember(self, key: _Key, etag: str | None, modified: str | None, body: bytes) -> None:
+        old = self.validators.pop(key, None)
+        if old is not None:
+            self._validator_bytes -= len(old[2])
+        if (etag is None and modified is None) or len(body) > CONDITIONAL_MAX_BYTES // 4:
+            return
+        self.validators[key] = (etag, modified, body)
+        self._validator_bytes += len(body)
+        while len(self.validators) > CONDITIONAL_MAX or self._validator_bytes > CONDITIONAL_MAX_BYTES:
+            _key_out, (_e, _m, dropped) = self.validators.popitem(last=False)
+            self._validator_bytes -= len(dropped)
+
+    def fresh_answer(self, key: _Key) -> tuple[int, bytes] | None:
+        if self.users < 2:
+            return None
+        kept = self.fresh.get(key)
+        if kept is None:
+            return None
+        at, status, body = kept
+        if self._now() - at > timedelta(seconds=FRESH_S):
+            del self.fresh[key]
+            self._fresh_bytes -= len(body)
+            return None
+        return status, body
+
+    def keep_fresh(self, key: _Key, status: int, body: bytes) -> None:
+        """Kept also while one entry is alone, so that a second one starting within FRESH_S finds it; it is only
+        reused while two or more share the layer (fresh_answer)."""
+        old = self.fresh.pop(key, None)
+        if old is not None:
+            self._fresh_bytes -= len(old[2])
+        self.fresh[key] = (self._now(), status, body)
+        self._fresh_bytes += len(body)
+        limit = self._now() - timedelta(seconds=FRESH_S)
+        while self.fresh and (len(self.fresh) > FRESH_MAX or self._fresh_bytes > FRESH_MAX_BYTES
+                              or next(iter(self.fresh.values()))[0] < limit):
+            _key_out, (_at, _status, dropped) = self.fresh.popitem(last=False)
+            self._fresh_bytes -= len(dropped)
 
 
 class JmaApi:
-    """Thin GET helpers raising JmaFetchError / JmaParseError."""
+    """Thin GET helpers raising JmaFetchError / JmaParseError. With `shared`, the savings in the module doc."""
 
-    def __init__(self, session: aiohttp.ClientSession) -> None:
+    def __init__(self, session: aiohttp.ClientSession, shared: SharedHttp | None = None) -> None:
         self.session = session
+        self.shared = shared
 
-    async def _get(self, url: str, params: Any = None) -> tuple[int, bytes]:
+    async def _get(self, url: str, params: Any = None, conditional: bool = False) -> tuple[int, bytes]:
+        shared = self.shared
+        if shared is None:
+            return await self._request(url, params, conditional)
+        key = _key(url, params, conditional)
+        if (answer := shared.fresh_answer(key)) is not None:
+            shared.joined += 1
+            return answer
+        if (under_way := shared.inflight.get(key)) is not None:
+            shared.joined += 1
+            await asyncio.wait([under_way])  # a cancel of THIS caller ends the wait, not the other's request
+            if not under_way.cancelled():
+                return under_way.result()  # (raises the request's error, as the request itself did)
+            return await self._request(url, params, conditional)  # its owner went: ask for ourselves
+        # The request runs in the caller's task (no task of its own); the others wait on this future.
+        under_way = asyncio.get_running_loop().create_future()
+        shared.inflight[key] = under_way
         try:
-            # No JMA / P2P / WBGT endpoint redirects: a 3xx is never followed to another host.
+            answer = await self._request(url, params, conditional)
+        except BaseException as err:
+            if isinstance(err, asyncio.CancelledError):
+                under_way.cancel()
+            else:
+                under_way.set_exception(err)
+                under_way.exception()  # retrieved: no "never retrieved" log when nobody else waited
+            raise
+        else:
+            under_way.set_result(answer)
+            shared.keep_fresh(key, *answer)
+            return answer
+        finally:
+            if shared.inflight.get(key) is under_way:
+                del shared.inflight[key]
+
+    async def _request(self, url: str, params: Any, conditional: bool) -> tuple[int, bytes]:
+        headers = HEADERS
+        key = _key(url, params, conditional)
+        kept = self.shared.validators.get(key) if conditional and self.shared is not None else None
+        if kept is not None:
+            headers = dict(HEADERS)
+            if kept[0] is not None:
+                headers["If-None-Match"] = kept[0]
+            if kept[1] is not None:
+                headers["If-Modified-Since"] = kept[1]
+        try:
+            # No JMA / P2P / WBGT endpoint redirects: a 3xx is never followed to another host (304 is not one).
             async with self.session.get(
-                url, params=params, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False
+                url, params=params, headers=headers, timeout=TIMEOUT, allow_redirects=False
             ) as resp:
+                if resp.status == 304 and kept is not None and self.shared is not None:
+                    self.shared.not_modified += 1
+                    self.shared.validators.move_to_end(key)
+                    return 200, kept[2]
                 if 300 <= resp.status < 400:
                     raise JmaFetchError(f"{url}: HTTP {resp.status} (a redirect is not followed)")
-                return resp.status, await self._read(url, resp)
+                body = await self._read(url, resp)
+                if conditional and self.shared is not None and resp.status == 200:
+                    self.shared.remember(key, resp.headers.get("ETag"), resp.headers.get("Last-Modified"), body)
+                return resp.status, body
         except (TimeoutError, aiohttp.ClientError) as err:
             raise JmaFetchError(f"{url}: {err!r}") from err
 
@@ -66,7 +199,7 @@ class JmaApi:
         return body
 
     async def get_text(self, url: str, params: Any = None) -> str:
-        status, body = await self._get(url, params)
+        status, body = await self._get(url, params, conditional=True)
         if status >= 400:
             raise JmaFetchError(f"{url}: HTTP {status}")
         return body.decode("utf-8", errors="replace")
@@ -78,3 +211,27 @@ class JmaApi:
         except (ValueError, RecursionError) as err:
             # e.g. a maintenance HTML page served with 200; RecursionError: a body nested thousands of levels deep
             raise JmaParseError(f"{url}: not JSON ({text[:60]!r})") from err
+
+
+SHARED_KEY = "http"  # hass.data[DOMAIN][SHARED_KEY]: the SharedHttp while an entry uses it
+
+
+def async_shared_http(data: dict[str, Any]) -> tuple[SharedHttp, Callable[[], None]]:
+    """The SharedHttp of `data` (hass.data[DOMAIN]) for one more entry, and the release of it. The last entry to go
+    drops it, kept bodies and all."""
+    shared: SharedHttp | None = data.get(SHARED_KEY)
+    if shared is None:
+        shared = data[SHARED_KEY] = SharedHttp()
+    shared.users += 1
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        shared.users -= 1
+        if shared.users <= 0 and data.get(SHARED_KEY) is shared:
+            del data[SHARED_KEY]
+
+    return shared, release

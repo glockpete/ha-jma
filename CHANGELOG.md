@@ -7,6 +7,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Added
 
+- **Fewer requests.** A file sent with an `ETag` or a `Last-Modified` header is asked for again conditionally, and a
+  `304 Not Modified` answer uses the kept copy. All places share one HTTP layer: a request for a file another place
+  is already fetching is joined, and with two or more places a file is reused for 60 seconds, so the nationwide files
+  (typhoons, volcanoes, the nationwide forecast, `extra.xml`, the frame lists, `latest_time.txt`, the heat-alert CSV)
+  are fetched once per round of polls. Diagnostics show the counts under `http`.
 - **A place of its own for every entry.** The first entry uses Home Assistant's home and follows it, as before. From
   the second entry on, set-up asks whether the place is the home or a point on the map (inside Japan). Options and
   Reconfigure can change it. The AMeDAS stations, the rain nowcast, キキクル and the rain outlook, the Open-Meteo hourly

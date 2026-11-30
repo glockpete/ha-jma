@@ -1,0 +1,217 @@
+"""The shared HTTP layer (api.py SharedHttp): conditional GETs, one request for the same file, and the nationwide files
+asked for once per poll round whatever the number of entries."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.jma import api as api_module
+from custom_components.jma.api import FRESH_S, SHARED_KEY, JmaApi, SharedHttp, async_shared_http
+from custom_components.jma.const import (
+    DOMAIN,
+    URL_JAPAN_FORECAST,
+    URL_TYPHOON_TARGET,
+    URL_VOLCANO_LIST,
+    URL_VOLCANO_WARNINGS,
+)
+from custom_components.jma.errors import JmaFetchError
+
+from .conftest import ENTRY_DATA, mock_jma, setup
+
+URL = "https://www.jma.go.jp/bosai/example.json"
+
+
+def _sent(aioclient_mock, url: str = URL) -> list[dict[str, str]]:
+    return [dict(headers or {}) for _method, called, _data, headers in aioclient_mock.mock_calls if str(called) == url]
+
+
+# ---------------------------------------------------------------- conditional GETs
+
+async def test_an_etag_is_sent_back_and_a_304_returns_the_kept_body(hass: HomeAssistant, aioclient_mock) -> None:
+    shared = SharedHttp()
+    api = JmaApi(async_get_clientsession(hass), shared)
+    aioclient_mock.get(URL, json={"v": 1}, headers={"ETag": '"abc"', "Last-Modified": "Mon, 30 Nov 2026 00:00:00 GMT"})
+    assert await api.get_json(URL) == {"v": 1}
+    assert "If-None-Match" not in _sent(aioclient_mock)[0]
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(URL, status=HTTPStatus.NOT_MODIFIED)
+    assert await api.get_json(URL) == {"v": 1}
+    headers = _sent(aioclient_mock)[0]
+    assert headers["If-None-Match"] == '"abc"' and headers["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
+    assert shared.not_modified == 1
+
+
+async def test_last_modified_alone_is_enough(hass: HomeAssistant, aioclient_mock) -> None:
+    shared = SharedHttp()
+    api = JmaApi(async_get_clientsession(hass), shared)
+    aioclient_mock.get(URL, text="a", headers={"Last-Modified": "Mon, 30 Nov 2026 00:00:00 GMT"})
+    assert await api.get_text(URL) == "a"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(URL, status=HTTPStatus.NOT_MODIFIED)
+    assert await api.get_text(URL) == "a"
+    assert "If-None-Match" not in _sent(aioclient_mock)[0]
+
+
+async def test_a_304_without_a_kept_body_is_a_fetch_error(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.get(URL, status=HTTPStatus.NOT_MODIFIED)
+    with pytest.raises(JmaFetchError, match="HTTP 304"):
+        await JmaApi(async_get_clientsession(hass), SharedHttp()).get_text(URL)
+
+
+async def test_an_answer_without_validators_or_a_binary_body_is_not_kept(hass: HomeAssistant, aioclient_mock) -> None:
+    shared = SharedHttp()
+    api = JmaApi(async_get_clientsession(hass), shared)
+    aioclient_mock.get(URL, text="plain")
+    aioclient_mock.get(URL + ".png", content=b"png", headers={"ETag": '"t"'})
+    await api.get_text(URL)
+    await api.get_bytes(URL + ".png")
+    assert not shared.validators
+    without_layer = JmaApi(async_get_clientsession(hass))  # the config flow's: no layer at all
+    assert await without_layer.get_text(URL) == "plain"
+
+
+def test_the_kept_bodies_are_bounded(monkeypatch) -> None:
+    monkeypatch.setattr(api_module, "CONDITIONAL_MAX", 3)
+    monkeypatch.setattr(api_module, "CONDITIONAL_MAX_BYTES", 40)
+    shared = SharedHttp()
+    for i in range(5):
+        shared.remember((f"u{i}", "None", True), f'"{i}"', None, b"x" * 5)
+    assert [k[0] for k in shared.validators] == ["u2", "u3", "u4"]
+    shared.remember(("big", "None", True), '"b"', None, b"x" * 11)  # over a quarter of the byte limit: not kept
+    assert ("big", "None", True) not in shared.validators
+    shared.remember(("u3", "None", True), None, None, b"")  # no validator any more: dropped
+    assert ("u3", "None", True) not in shared.validators
+    for i in range(3):
+        shared.remember((f"w{i}", "None", True), f'"{i}"', None, b"x" * 9)
+    assert sum(len(v[2]) for v in shared.validators.values()) <= 40
+
+
+# ---------------------------------------------------------------- one request for the same file
+
+class _Slow(JmaApi):
+    """A request that takes a turn of the loop, so that a second one can come while it is under way."""
+
+    def __init__(self, shared: SharedHttp, answer: Any) -> None:
+        super().__init__(None, shared)  # type: ignore[arg-type]
+        self.calls = 0
+        self.answer = answer
+
+    async def _request(self, url: str, params: Any, conditional: bool) -> tuple[int, bytes]:
+        self.calls += 1
+        await asyncio.sleep(0)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return 200, self.answer
+
+
+async def test_requests_under_way_for_the_same_file_are_joined() -> None:
+    shared = SharedHttp()
+    api = _Slow(shared, b'{"v": 1}')
+    first, second = await asyncio.gather(api.get_json(URL), api.get_json(URL))
+    assert first == second == {"v": 1}
+    assert api.calls == 1 and shared.joined == 1 and not shared.inflight
+
+
+async def test_a_joined_request_shares_the_error() -> None:
+    shared = SharedHttp()
+    api = _Slow(shared, JmaFetchError("timeout"))
+    results = await asyncio.gather(api.get_json(URL), api.get_json(URL), return_exceptions=True)
+    assert all(isinstance(r, JmaFetchError) for r in results) and api.calls == 1 and not shared.inflight
+
+
+async def test_a_waiter_whose_owner_is_cancelled_asks_for_itself(hass: HomeAssistant) -> None:
+    shared = SharedHttp()
+    gate = asyncio.Event()
+    calls: list[str] = []
+
+    class Api(JmaApi):
+        async def _request(self, url: str, params: Any, conditional: bool) -> tuple[int, bytes]:
+            calls.append(url)
+            if len(calls) == 1:
+                await gate.wait()  # the owner hangs until cancelled
+            return 200, b"ok"
+
+    api = Api(None, shared)  # type: ignore[arg-type]
+    owner = asyncio.ensure_future(api.get_text(URL))
+    await asyncio.sleep(0)
+    waiter = asyncio.ensure_future(api.get_text(URL))
+    await asyncio.sleep(0)
+    owner.cancel()
+    assert await waiter == "ok" and len(calls) == 2
+    with pytest.raises(asyncio.CancelledError):
+        await owner
+
+
+async def test_answers_are_reused_for_a_minute_only_while_two_entries_share(
+        hass: HomeAssistant, aioclient_mock, freezer) -> None:
+    data: dict[str, Any] = {}
+    shared, release_one = async_shared_http(data)
+    api = JmaApi(async_get_clientsession(hass), shared)
+    aioclient_mock.get(URL, json={"v": 1})
+    await api.get_json(URL)
+    await api.get_json(URL)
+    assert len(_sent(aioclient_mock)) == 2  # one entry: every poll asks (the answer is kept all the same)
+    again, release_two = async_shared_http(data)
+    assert again is shared and shared.users == 2
+    await api.get_json(URL)
+    await api.get_json(URL)
+    assert len(_sent(aioclient_mock)) == 2  # two entries: an ask within the minute is answered from the last one
+    freezer.tick(timedelta(seconds=FRESH_S + 1))
+    await api.get_json(URL)
+    assert len(_sent(aioclient_mock)) == 3  # older than a minute: asked again
+    release_two()
+    release_two()  # a second release of the same entry counts once
+    assert shared.users == 1 and data[SHARED_KEY] is shared
+    release_one()
+    assert SHARED_KEY not in data
+
+
+def test_the_fresh_answers_are_bounded(monkeypatch) -> None:
+    monkeypatch.setattr(api_module, "FRESH_MAX", 2)
+    monkeypatch.setattr(api_module, "FRESH_MAX_BYTES", 10)
+    shared = SharedHttp()
+    for i in range(4):
+        shared.keep_fresh((f"u{i}", "None", False), 200, b"x")
+    assert [k[0] for k in shared.fresh] == ["u2", "u3"]
+    shared.keep_fresh(("u3", "None", False), 200, b"y" * 4)  # the same file again: replaced, not added
+    shared.keep_fresh(("big", "None", False), 200, b"z" * 9)
+    assert list(shared.fresh) == [("big", "None", False)]
+    shared.users = 1
+    assert shared.fresh_answer(("big", "None", False)) is None  # kept, but not reused by one entry alone
+
+
+# ---------------------------------------------------------------- the entries
+
+async def test_two_entries_ask_for_the_nationwide_files_once(tokyo: HomeAssistant, aioclient_mock) -> None:
+    hass = tokyo
+    mock_jma(aioclient_mock)
+    first = MockConfigEntry(domain=DOMAIN, title="JMA One", unique_id="1310100", data=ENTRY_DATA, minor_version=2)
+    await setup(hass, first)
+    aioclient_mock.mock_calls.clear()
+    second = MockConfigEntry(domain=DOMAIN, title="JMA Two", unique_id="1310200",
+                             data={**ENTRY_DATA, "area": "1310200"}, minor_version=2)
+    await setup(hass, second)
+    shared = hass.data[DOMAIN][SHARED_KEY]
+    assert shared.users == 2 and first.runtime_data.api.shared is second.runtime_data.api.shared is shared
+    # the second entry's start is within the minute of the first's: the nationwide files are not asked again ...
+    asked = [str(url) for _m, url, *_ in aioclient_mock.mock_calls]
+    for url in (URL_TYPHOON_TARGET, URL_VOLCANO_WARNINGS, URL_JAPAN_FORECAST):
+        assert url not in asked, url
+    assert URL_VOLCANO_LIST not in asked
+    # ... and both entries read them
+    assert second.runtime_data.japan.last_update_success and second.runtime_data.volcano.last_update_success
+    from custom_components.jma.diagnostics import async_get_config_entry_diagnostics
+    http = (await async_get_config_entry_diagnostics(hass, second))["http"]
+    assert http["entries"] == 2 and http["joined"] > 0 and http["not_modified"] == 0
+    assert await hass.config_entries.async_unload(first.entry_id)
+    assert shared.users == 1
+    assert await hass.config_entries.async_unload(second.entry_id)
+    assert SHARED_KEY not in hass.data[DOMAIN]
