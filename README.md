@@ -114,8 +114,8 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
   wet-bulb globe temperature) at the nearest of the Ministry's points, in every prefecture.
 - **Volcanoes.** The highest 噴火警戒レベル (volcanic alert level) among the volcanoes that concern your place, as a
   sensor with the volcanoes listed, and an event when one of those levels changes.
-- **Health.** A feed-problem sensor, repair issues for a missing earthquake connection or a silent weather station,
-  and a diagnostics download that hides your location.
+- **Health.** A feed-problem sensor, a repair issue for a silent weather station, and a diagnostics download that
+  hides your location.
 - Interface text in English and Japanese.
 
 ## Install
@@ -509,7 +509,7 @@ get their data only from the P2P地震情報 connection. When that connection ha
 both become `unavailable`. This is the limit the feed-problem sensor uses. A shorter drop changes nothing. Both are
 available again once the connection has been up for 60 seconds. A connection that drops within 60 seconds counts as
 the same outage, so a server that accepts the connection and closes it at once does not make them switch back and
-forth. A place without a connection (see [Known limits](#known-limits)) has them `unavailable` all the time. The
+forth. The connection is shared by all places, so they all follow the same outage. The
 alerts event entity stays available, because some of its events come from the polling feeds.
 
 ### Alerts and status
@@ -676,7 +676,7 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 | Hourly forecast (Open-Meteo) | 60 minutes | `INTERVAL_HOURLY` |
 | Heat index (Ministry of the Environment; the file of your prefecture, in season only) | 60 minutes | `INTERVAL_WBGT` |
 | Earthquakes, early warnings and tsunami information (P2P地震情報) | Pushed. Each place keeps one WebSocket open (at most two places per home, see [Known limits](#known-limits)). The recent history and the tsunami list are read on every connect. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
-| Expiry of a tsunami bulletin that was never cancelled (a clock tick, not a feed) | 10 minutes. Only an entry with an earthquake connection has the timer. | `TSUNAMI_TICK` in `__init__.py` |
+| Expiry of a tsunami bulletin that was never cancelled (a clock tick, not a feed) | 10 minutes, for each entry. | `TSUNAMI_TICK` in `__init__.py` |
 
 When a poll fails, the entities keep the last good data until it is older than three times the interval
 (`STALE_FACTOR`). After that they become unavailable. A feed whose file changes shape fails the same way, without
@@ -706,21 +706,9 @@ The constants are in `const.py` unless the table says otherwise.
 
 ## Repair issues
 
-Two problems also appear under **Settings > Repairs**. You cannot fix them from the Repairs page: each one tells you
-what to do. In the texts, `{title}` is the title of the entry, `{limit}` is 2 and `{station}` is the station id.
-
-### No earthquake connection
-
-- **Title:** "{title} has no earthquake connection"
-- **Text:** "The earthquake service (P2P地震情報) allows {limit} connections per IP address, and other JMA entries use
-  them. {title} shows no earthquake data until one of them is removed or disabled; it then takes the free
-  connection by itself."
-- **When it appears:** when an entry is set up and two other JMA entries already hold the two connections. The
-  entry is set up without an earthquake connection. Its earthquake and tsunami sensors are `unavailable`, and
-  the log has one line saying so.
-- **What clears it:** you remove or disable one of the other JMA entries. The entry that waits then reloads by
-  itself, takes the free connection and the issue is deleted. The issue is also deleted when the entry is unloaded
-  or removed, and a reload asks again.
+One problem also appears under **Settings > Repairs**. You cannot fix it from the Repairs page: it tells you what to
+do. In the texts, `{title}` is the title of the entry and `{station}` is the station id. (Up to 0.8.0 an entry without
+an earthquake connection had a repair issue too. Every entry now shares one connection, so it has gone.)
 
 ### An AMeDAS station is silent
 
@@ -795,9 +783,10 @@ what to do. In the texts, `{title}` is the title of the entry, `{limit}` is 2 an
 
 **Earthquake connections**
 
-- P2P地震情報 allows two connections per IP address, and each place keeps one open. So at most two places per
-  home receive earthquake information. A third place opens no connection and logs one line saying so. It also
-  shows a [repair issue](#no-earthquake-connection). Its earthquake and tsunami sensors stay unavailable.
+- P2P地震情報 allows two connections per IP address. All the places of one Home Assistant share one connection, so
+  every place receives earthquake information, however many there are. The connection opens with the first place and
+  closes when the last one is removed or disabled. A place added while it is open fetches the recent history and the
+  tsunami list for itself. Another program on the same network that uses P2P地震情報 takes one of the two connections.
 
 <details>
 <summary>How well the municipality name match works (counted over <code>tests/fixtures/area.json</code>)</summary>
@@ -973,7 +962,6 @@ Where a service states no rate limit, none is given here. The intervals in
 - **The tsunami sensor is always `none`.** That is the right state when no tsunami information is in force for your
   coast area. Its `home_areas` attribute shows the coast areas of your municipality. If it is empty, your
   municipality is not on JMA's list of coastal municipalities. See [Known limits](#known-limits).
-- **No earthquake values for a third place.** See [Known limits](#known-limits).
 - **Look in the log.** These lines come from the integration. Each is written once for an outage or a run of
   failed polls, not once per attempt. The attempts in between are written at debug level.
 
@@ -1001,7 +989,7 @@ What is deleted with an entry:
 - The file where the integration remembers what it has announced (typhoon stages, heat alerts, tsunami
   information and volcano levels, see [After a restart](#after-a-restart)). It is `jma.<entry id>.alert_memory` in the `.storage` folder
   of your Home Assistant configuration. It is the only file the integration writes.
-- The earthquake connection of the entry. If another JMA entry has none, it reloads by itself and takes it.
+- The entry's place on the shared earthquake connection. The connection closes when no JMA entry is left.
 
 Nothing else is left behind. The integration keeps no account, key or other file. The only trace is the history
 of the entities in the database of Home Assistant, which Home Assistant removes on its normal schedule.

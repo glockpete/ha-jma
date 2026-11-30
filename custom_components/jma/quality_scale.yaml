@@ -35,7 +35,7 @@ rules:
   docs-installation-parameters: done  # README "Set up"
   entity-unavailable: done  # CoordinatorEntity for the polled feeds; sensor.py _QuakeSocketSensor after a 10-minute socket outage (a connection must last 60 s to end an outage)
   integration-owner: done  # manifest codeowners @glockpete
-  log-when-unavailable: done  # quake_ws.py one WARNING per outage and one INFO when back (a connection must last 60 s to end an outage); coordinator.py one WARNING per run of failed polls
+  log-when-unavailable: done  # quake_ws.py one WARNING per outage of the shared connection and one INFO when back (a connection must last 60 s to end an outage); coordinator.py one WARNING per run of failed polls
   parallel-updates: done  # PARALLEL_UPDATES = 0 in sensor.py, binary_sensor.py, weather.py, event.py
   reauthentication-flow:
     status: exempt
@@ -68,7 +68,7 @@ rules:
   exception-translations: done  # translations exceptions.*: jma_unreachable and the three simulate errors
   icon-translations: done  # icons.json: state and range icons, the simulate action icon
   reconfiguration-flow: done  # config_flow.py async_step_reconfigure
-  repair-issues: done  # __init__.py no_quake_socket, binary_sensor.py station_silent
+  repair-issues: done  # binary_sensor.py station_silent
   stale-devices:
     status: exempt
     comment: One service device per config entry; it goes with the entry and nothing else can go stale.

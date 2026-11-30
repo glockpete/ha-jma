@@ -112,18 +112,6 @@ def test_a_tick_that_expires_a_bulletin_nobody_was_told_about_still_changes_the_
     assert pings == ["quake"]
 
 
-def test_a_client_without_an_earthquake_connection_does_not_tick() -> None:
-    qc, events, pings = _client()
-    msg = _warning_bulletin()
-    issued = parse_552(msg).issued
-    qc.handle(msg, issued + timedelta(minutes=1))
-    qc.enabled = False
-    pings.clear()
-    with patch.object(TsunamiTracker, "tick", side_effect=AssertionError("ticked")) as tick:
-        qc.tsunami_tick(issued + TSUNAMI_MAX_AGE + timedelta(minutes=1))
-    assert tick.call_count == 0 and pings == [] and len(events) == 1
-
-
 def test_a_tick_that_raises_is_still_swallowed() -> None:
     qc, _, pings = _client()
     qc.tsunami.tick = lambda now: 1 / 0  # type: ignore[method-assign]
@@ -170,9 +158,9 @@ async def test_the_timer_runs_the_tick_and_signals_only_a_change(
     assert signals == ["quake"]  # once
 
 
-async def test_an_entry_without_an_earthquake_connection_registers_no_timer_and_ticks_nothing(
+async def test_every_entry_has_its_own_timer_and_ticks(
         tokyo: HomeAssistant, aioclient_mock, entry, freezer) -> None:
-    """The earthquake service allows two connections per IP address; the third entry has none."""
+    """The connection is shared; the tsunami expiry is each entry's own (its tracker, its memory)."""
     hass = tokyo
     mock_jma(aioclient_mock)
     entries = [entry]
@@ -184,11 +172,10 @@ async def test_an_entry_without_an_earthquake_connection_registers_no_timer_and_
     ):
         for each in entries:
             await setup(hass, each)
-        assert [each.runtime_data.quake.enabled for each in entries] == [True, True, False]
         timers = [call for call in track.call_args_list if call.args[2] == TSUNAMI_TICK]
-        assert len(timers) == 2  # the two entries that have a connection
+        assert len(timers) == 3
         tick.reset_mock()
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
         await hass.async_block_till_done()
         ticked = {call.args[0] for call in tick.call_args_list}
-        assert ticked == {each.runtime_data.quake.tsunami for each in entries[:2]}
+        assert ticked == {each.runtime_data.quake.tsunami for each in entries}

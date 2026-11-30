@@ -1,8 +1,11 @@
-"""P2P地震情報 WebSocket client: 551 quake info, 556 EEW, 552 tsunami.
+"""P2P地震情報 WebSocket: 551 quake info, 556 EEW, 552 tsunami.
 
-Pushes over wss://api.p2pquake.net/v2/ws; on every (re)connect the recent history is replayed
-through the same trackers so nothing missed while disconnected is lost, and nothing old is
-announced (EEW older than 120 s and quakes older than 10 min are recorded, not alerted).
+One connection for the whole of Home Assistant (QuakeHub, ref-counted in hass.data): every config entry subscribes its
+own QuakeClient, which holds the entry's place and trackers. P2P allows two connections per IP address, and a shared
+one leaves any number of entries their earthquake data. Pushes come over wss://api.p2pquake.net/v2/ws; on every
+(re)connect the recent history and the tsunami list are fetched once and replayed through every entry's trackers, so
+nothing missed while disconnected is lost and nothing old is announced (EEW older than 120 s and quakes older than
+10 min are recorded, not alerted). An entry that subscribes while the connection is up fetches both for itself.
 """
 
 from __future__ import annotations
@@ -16,12 +19,13 @@ from datetime import datetime
 from typing import Any
 
 import aiohttp
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .api import HEADERS, JmaApi
 from .const import (
+    DOMAIN,
     EEW_FUTURE_TOLERANCE_S,
     QUAKE_BACKFILL_MAX_AGE_S,
     SHINDO,
@@ -41,6 +45,7 @@ TSUNAMI_RETRY_S = 60
 LASTING_S = 60  # a connection must stay open this long to end an outage and to reset the back-off
 LOG_INTERVAL_S = 300  # one WARNING per kind of bad frame in this time; the rest go to DEBUG, counted
 HISTORY_PARAMS = [("codes", "551"), ("codes", "556"), ("limit", "20")]
+HUB_KEY = "quake_hub"  # hass.data[DOMAIN][HUB_KEY]: the one QuakeHub while an entry subscribes
 
 
 def quake_event_data(quake: Quake) -> dict[str, Any]:
@@ -52,8 +57,31 @@ def quake_event_data(quake: Quake) -> dict[str, Any]:
     return data
 
 
-class QuakeClient:
-    """Owns the socket, the trackers and the last quake."""
+class _WarnLimited:
+    """A WARNING for a kind of bad input at most once in LOG_INTERVAL_S; the rest go to DEBUG and are counted
+    in the next WARNING, so a flood of bad frames is one line, not one line per frame."""
+
+    def _init_warn_limited(self) -> None:
+        # Injectable for tests; looked up at call time, so a patch of the module's time.monotonic works.
+        self._monotonic: Callable[[], float] = lambda: time.monotonic()
+        self._log_state: dict[str, tuple[float, int]] = {}  # kind -> (when last warned, how many held back since)
+
+    def _warn_limited(self, kind: str, msg: str, *args: Any, exc_info: bool = False) -> None:
+        now = self._monotonic()
+        last, held = self._log_state.get(kind, (None, 0))
+        if last is not None and now - last < LOG_INTERVAL_S:
+            self._log_state[kind] = (last, held + 1)
+            _LOGGER.debug(msg, *args, exc_info=exc_info)
+            return
+        self._log_state[kind] = (now, 0)
+        if held:
+            msg += f" (and {held:,} more of this kind since the last warning)"
+        _LOGGER.warning(msg, *args, exc_info=exc_info)
+
+
+class QuakeClient(_WarnLimited):
+    """One entry's part of the shared connection: its place, its trackers, the last quake and the tsunami picture.
+    `connected`, `down_since` and `last_message` are the hub's, copied here by it (see QuakeHub)."""
 
     def __init__(
         self,
@@ -67,7 +95,7 @@ class QuakeClient:
         tsunami_area: str | Sequence[str] | None = None,
     ) -> None:
         self._hass = hass
-        self._api = api
+        self._api = api  # the catch-up of an entry that subscribes while the connection is up (catch_up)
         self._fire = fire
         self._on_quake = on_quake
         self.place = place
@@ -80,54 +108,17 @@ class QuakeClient:
         self._tsunami_shown: tuple[str | None, TsunamiPicture | None] = (None, None)
         self._quakes = QuakeTracker(place)
         self._eew = EewTracker(place.pref, place.area)
-        self.enabled = True  # False when the connection limit of the service is used up by other entries
         self.connected = False
         self.down_since: datetime | None = dt_util.utcnow()
         self.last_message: datetime | None = None
         self.last_quake: Quake | None = None
-        # Injectable for tests; looked up at call time, so a patch of the module's asyncio.sleep / time.monotonic works.
-        self._retry_sleep: Callable[[float], Any] = lambda seconds: asyncio.sleep(seconds)  # retries and the back-off
-        self._monotonic: Callable[[], float] = lambda: time.monotonic()
-        self._log_state: dict[str, tuple[float, int]] = {}  # kind -> (when last warned, how many held back since)
-        self._outage_warned = False  # the outage running now has had its one WARNING; the INFO ends it
-        self._lasting: Callable[[], None] | None = None  # cancels the timer that ends the outage (LASTING_S)
-        self._backfill_task: asyncio.Task[None] | None = None
-
-    def _warn_limited(self, kind: str, msg: str, *args: Any, exc_info: bool = False) -> None:
-        """A WARNING for a kind of bad input at most once in LOG_INTERVAL_S; the rest go to DEBUG and are counted
-        in the next WARNING, so a flood of bad frames is one line, not one line per frame."""
-        now = self._monotonic()
-        last, held = self._log_state.get(kind, (None, 0))
-        if last is not None and now - last < LOG_INTERVAL_S:
-            self._log_state[kind] = (last, held + 1)
-            _LOGGER.debug(msg, *args, exc_info=exc_info)
-            return
-        self._log_state[kind] = (now, 0)
-        if held:
-            msg += f" (and {held:,} more of this kind since the last warning)"
-        _LOGGER.warning(msg, *args, exc_info=exc_info)
-
-    def _log_outage(self, opened: bool, reason: str, *, exc_info: bool = False) -> None:
-        """The log of one outage (HA's log-when-unavailable): a WARNING for its first failure, DEBUG for every attempt
-        after it, an INFO from the connection that ends it. `opened`: the connection was up before it failed."""
-        if self._outage_warned:
-            _LOGGER.debug("P2P socket: %s", reason, exc_info=exc_info)
-            return
-        self._outage_warned = True
-        if opened:
-            _LOGGER.warning("P2P earthquake connection lost: %s; reconnecting", reason, exc_info=exc_info)
-        else:  # nothing was up yet (start-up) or the outage began with a refused connection
-            _LOGGER.warning("P2P earthquake connection cannot be opened: %s; retrying", reason, exc_info=exc_info)
+        self._init_warn_limited()
 
     @callback
-    def _mark_back(self, _now: datetime) -> None:
-        """The connection has lasted LASTING_S: the outage is over. One INFO if the outage was logged, and the sensors
-        look again at once. A connection that dropped sooner never gets here, it is part of the same outage."""
-        self._lasting = None
-        self.down_since = None
-        if self._outage_warned:
-            self._outage_warned = False
-            _LOGGER.info("P2P earthquake connection is back")
+    def connection_changed(self, connected: bool, down_since: datetime | None) -> None:
+        """The hub's connection state; the sensors look again."""
+        self.connected = connected
+        self.down_since = down_since
         self._on_quake()
 
     def handle(self, msg: Any, now: datetime, backfill: bool = False) -> None:
@@ -177,8 +168,6 @@ class QuakeClient:
         """Called every few minutes: let the 48 h expiry act without waiting for a message. The sensors are
         written only when the tick fired an event or changed what they show (a bulletin that expired, or a held
         future-dated one taken up)."""
-        if not self.enabled:
-            return
         try:
             events = self.tsunami.tick(now)
             if events or self._tsunami_view(now) != self._tsunami_shown:
@@ -215,37 +204,151 @@ class QuakeClient:
                 f"bad frame {type(err).__name__}", "P2P message skipped (unexpected shape, %s): %.200r",
                 type(err).__name__, msg, exc_info=True)
 
-    async def _backfill_quakes(self) -> None:
-        """Replay the quake / EEW history. It runs beside the socket loop (a task of the connection): live frames
-        are handled meanwhile, and nothing in here may end that task's connection."""
-        try:
-            items = await self._api.get_json(URL_P2P_HISTORY, HISTORY_PARAMS)
-        except JmaError as err:
-            _LOGGER.debug("P2P history unavailable: %s", err)
-        except Exception:  # noqa: BLE001 - a replay must never take the socket down
-            self._warn_limited("history", "P2P history replay failed", exc_info=True)
-        else:
-            now = dt_util.now()
-            for msg in reversed(items if isinstance(items, list) else []):
-                self._safe_handle(msg, now, backfill=True)
+    def replay_history(self, items: Any, now: datetime) -> None:
+        """The quake / EEW history (oldest last, as P2P lists it), through this entry's trackers."""
+        for msg in reversed(items if isinstance(items, list) else []):
+            self._safe_handle(msg, now, backfill=True)
 
-    async def _replay_tsunami_list(self) -> bool:
-        """Ask for the tsunami list and replay it. Only a LIST answer counts (an empty one too);
-        returns True for one."""
+    def replay_tsunami(self, bulletins: list[Any], now: datetime) -> None:
+        """The tsunami list, through this entry's tracker. One entry's odd answer never stops the others'."""
         try:
-            bulletins = await self._api.get_json(
-                URL_P2P_TSUNAMI, [("limit", str(TSUNAMI_BACKFILL_LIMIT))])
-        except JmaError as err:
-            _LOGGER.debug("P2P tsunami list unavailable: %s", err)
-            return False
-        if not isinstance(bulletins, list):
-            _LOGGER.debug("P2P tsunami list: not a list, ignored")
-            return False
-        try:
-            now = dt_util.now()
             self._tsunami_events(self.tsunami.replay(bulletins, now), now)
         except Exception:  # noqa: BLE001 - third-party payloads, any shape
             _LOGGER.warning("P2P tsunami replay skipped (unexpected shape)", exc_info=True)
+
+    async def _backfill_quakes(self) -> None:
+        """Fetch the history for this entry alone (the catch-up) and replay it."""
+        items = await _fetch_history(self._api, self._warn_limited)
+        if items is not None:
+            self.replay_history(items, dt_util.now())
+
+    async def _replay_tsunami_list(self) -> bool:
+        """Fetch the tsunami list for this entry alone and replay it. Only a LIST answer counts (an empty one too);
+        returns True for one."""
+        bulletins = await _fetch_tsunami_list(self._api)
+        if bulletins is None:
+            return False
+        self.replay_tsunami(bulletins, dt_util.now())
+        return True
+
+    async def catch_up(self) -> None:
+        """Subscribed while the connection was up: what the hub replayed when it connected is fetched for this entry."""
+        await asyncio.gather(self._backfill_quakes(), self._replay_tsunami_list())
+
+
+async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> Any | None:
+    """The quake / EEW history, or None when it cannot be had now."""
+    try:
+        return await api.get_json(URL_P2P_HISTORY, HISTORY_PARAMS)
+    except JmaError as err:
+        _LOGGER.debug("P2P history unavailable: %s", err)
+    except Exception:  # noqa: BLE001 - a replay must never take the socket down
+        warn("history", "P2P history replay failed", exc_info=True)
+    return None
+
+
+async def _fetch_tsunami_list(api: JmaApi) -> list[Any] | None:
+    """The tsunami list, or None when it cannot be had now or is not a list."""
+    try:
+        bulletins = await api.get_json(URL_P2P_TSUNAMI, [("limit", str(TSUNAMI_BACKFILL_LIMIT))])
+    except JmaError as err:
+        _LOGGER.debug("P2P tsunami list unavailable: %s", err)
+        return None
+    if not isinstance(bulletins, list):
+        _LOGGER.debug("P2P tsunami list: not a list, ignored")
+        return None
+    return bulletins
+
+
+class QuakeHub(_WarnLimited):
+    """The one P2P connection: the socket, the outage log, the back-off, and the history and tsunami list of each
+    connection, fetched once and handed to every subscribed entry."""
+
+    def __init__(self, hass: HomeAssistant, api: JmaApi) -> None:
+        self._hass = hass
+        self._api = api
+        self.clients: list[QuakeClient] = []
+        self.connected = False
+        self.down_since: datetime | None = dt_util.utcnow()
+        self.last_message: datetime | None = None
+        # Injectable for tests; looked up at call time, so a patch of the module's asyncio.sleep works.
+        self._retry_sleep: Callable[[float], Any] = lambda seconds: asyncio.sleep(seconds)  # retries and the back-off
+        self._init_warn_limited()
+        self._outage_warned = False  # the outage running now has had its one WARNING; the INFO ends it
+        self._lasting: Callable[[], None] | None = None  # cancels the timer that ends the outage (LASTING_S)
+        self._backfill_task: asyncio.Task[None] | None = None
+        self.task: asyncio.Task[None] | None = None  # run(), while an entry subscribes (async_subscribe)
+
+    @callback
+    def subscribe(self, client: QuakeClient) -> CALLBACK_TYPE:
+        """Add an entry; it takes the connection state as it is now. Returns the unsubscribe."""
+        self.clients.append(client)
+        client.connected, client.down_since, client.last_message = self.connected, self.down_since, self.last_message
+
+        @callback
+        def unsubscribe() -> None:
+            if client in self.clients:
+                self.clients.remove(client)
+
+        return unsubscribe
+
+    def _state_changed(self) -> None:
+        for client in list(self.clients):
+            client.connection_changed(self.connected, self.down_since)
+
+    def _log_outage(self, opened: bool, reason: str, *, exc_info: bool = False) -> None:
+        """The log of one outage (HA's log-when-unavailable): a WARNING for its first failure, DEBUG for every attempt
+        after it, an INFO from the connection that ends it. `opened`: the connection was up before it failed."""
+        if self._outage_warned:
+            _LOGGER.debug("P2P socket: %s", reason, exc_info=exc_info)
+            return
+        self._outage_warned = True
+        if opened:
+            _LOGGER.warning("P2P earthquake connection lost: %s; reconnecting", reason, exc_info=exc_info)
+        else:  # nothing was up yet (start-up) or the outage began with a refused connection
+            _LOGGER.warning("P2P earthquake connection cannot be opened: %s; retrying", reason, exc_info=exc_info)
+
+    @callback
+    def _mark_back(self, _now: datetime) -> None:
+        """The connection has lasted LASTING_S: the outage is over. One INFO if the outage was logged, and the sensors
+        look again at once. A connection that dropped sooner never gets here, it is part of the same outage."""
+        self._lasting = None
+        self.down_since = None
+        if self._outage_warned:
+            self._outage_warned = False
+            _LOGGER.info("P2P earthquake connection is back")
+        self._state_changed()
+
+    def _received(self) -> None:
+        """A frame arrived (JSON or not): the time of the last message, on the hub and every entry."""
+        self.last_message = dt_util.utcnow()
+        for client in self.clients:
+            client.last_message = self.last_message
+
+    def _handle(self, msg: Any, now: datetime) -> None:
+        """A pushed frame, to every entry (each isolates its own failures: QuakeClient._safe_handle)."""
+        for client in list(self.clients):
+            client._safe_handle(msg, now, backfill=False)
+
+    async def _backfill_quakes(self) -> None:
+        """Replay the quake / EEW history to every entry. It runs beside the socket loop (a task of the connection):
+        live frames are handled meanwhile, and nothing in here may end that task's connection."""
+        items = await _fetch_history(self._api, self._warn_limited)
+        if items is None:
+            return
+        now = dt_util.now()
+        for client in list(self.clients):
+            client.replay_history(items, now)
+
+    async def _replay_tsunami_list(self) -> bool:
+        """Ask for the tsunami list once and replay it to every entry. Only a LIST answer counts (an empty one too);
+        returns True for one."""
+        bulletins = await _fetch_tsunami_list(self._api)
+        if bulletins is None:
+            return False
+        now = dt_util.now()
+        for client in list(self.clients):
+            client.replay_tsunami(bulletins, now)
         return True  # it was a list; asking again would return the same shape
 
     async def _tsunami_retry(self) -> None:
@@ -262,7 +365,7 @@ class QuakeClient:
             _LOGGER.warning("P2P tsunami retry stopped", exc_info=True)
 
     def _start_backfill(self) -> None:
-        """The history of this connection, as a task the client owns; one still out from the last connection ends."""
+        """The history of this connection, as a task the hub owns; one still out from the last connection ends."""
         self._stop_backfill()
         self._backfill_task = asyncio.ensure_future(self._backfill_quakes())
 
@@ -294,10 +397,10 @@ class QuakeClient:
                     self.connected = True
                     connected_at = dt_util.utcnow()
                     opened_at = self._monotonic()
-                    self._on_quake()  # the sensor's `connected` attribute follows the socket
+                    self._state_changed()  # the sensor's `connected` attribute follows the socket
                     # History AFTER the socket is open: anything published while we connected is
                     # then in one or the other; id dedupe absorbs the overlap.
-                    # Nothing is waited for: the history (the client's task, it ends with the next connection or
+                    # Nothing is waited for: the history (the hub's task, it ends with the next connection or
                     # the stop) and the tsunami list (cancelled with this connection) run beside the socket loop;
                     # frames that arrive meanwhile are handled at once, the trackers dedupe.
                     self._start_backfill()
@@ -306,13 +409,13 @@ class QuakeClient:
                         self._lasting = async_call_later(self._hass, LASTING_S, self._mark_back)  # ends the outage
                         async for msg in ws:
                             if msg.type == aiohttp.WSMsgType.TEXT:
-                                self.last_message = dt_util.utcnow()
+                                self._received()
                                 try:
                                     payload = json.loads(msg.data)
                                 except (ValueError, RecursionError):  # not JSON, or nested past the parser
                                     _LOGGER.debug("P2P socket: frame is not JSON, dropped: %.80r", msg.data)
                                     continue
-                                self._safe_handle(payload, dt_util.now(), backfill=False)
+                                self._handle(payload, dt_util.now())
                             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
                     finally:
@@ -335,10 +438,41 @@ class QuakeClient:
                 now = dt_util.utcnow()
                 if opened_at is not None and self._monotonic() - opened_at >= LASTING_S:
                     backoff = 1
+                changed = self.connected
                 if self.down_since is None:
                     self.down_since = now  # a lasting connection ended the last outage; otherwise it continues
-                if self.connected:
-                    self.connected = False
-                    self._on_quake()
+                    changed = True
+                self.connected = False
+                if changed:
+                    self._state_changed()
             await self._retry_sleep(backoff)
             backoff = min(backoff * 2, 60)
+
+
+@callback
+def async_subscribe(hass: HomeAssistant, api: JmaApi, client: QuakeClient) -> CALLBACK_TYPE:
+    """Subscribe an entry to the one connection; the first subscriber opens it, the last one to go closes it. An entry
+    that comes while the connection is up fetches the history and the tsunami list for itself."""
+    data: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
+    existing: QuakeHub | None = data.get(HUB_KEY)
+    if existing is None:
+        hub = data[HUB_KEY] = QuakeHub(hass, api)
+        hub.task = hass.async_create_background_task(hub.run(), "jma p2p quake socket")
+    else:
+        hub = existing
+    unsubscribe = hub.subscribe(client)
+    catch_up: asyncio.Task[None] | None = None
+    if hub.connected:
+        catch_up = hass.async_create_background_task(client.catch_up(), "jma p2p quake catch-up")
+
+    @callback
+    def release() -> None:
+        unsubscribe()
+        if catch_up is not None and not catch_up.done():
+            catch_up.cancel()
+        if not hub.clients and data.get(HUB_KEY) is hub:
+            data.pop(HUB_KEY)
+            if hub.task is not None:
+                hub.task.cancel()
+
+    return release

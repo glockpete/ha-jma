@@ -83,12 +83,13 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 
 @pytest.fixture(autouse=True)
 def no_quake_socket() -> Generator[None]:
-    """The P2P socket never runs in tests; QuakeClient.handle is driven directly.
+    """The P2P socket never runs in tests; QuakeClient.handle is driven directly (tests that run the real loop use
+    test_tsunami.REAL_RUN).
 
     Event spacing is 0 here: asyncio.sleep never returns while the freezer holds the clock.
     """
     with (
-        patch("custom_components.jma.quake_ws.QuakeClient.run", new=AsyncMock()),
+        patch("custom_components.jma.quake_ws.QuakeHub.run", new=AsyncMock()),
         patch("custom_components.jma.event.EVENT_SPACING", 0),
     ):
         yield

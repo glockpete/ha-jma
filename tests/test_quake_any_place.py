@@ -428,10 +428,11 @@ async def test_an_entry_without_any_stored_name_has_unknown_local_values(tokyo: 
     assert attrs["area_max_scale"] == 30
 
 
-async def test_a_third_entry_opens_no_earthquake_connection(
+async def test_a_third_entry_has_earthquake_data_too(
     tokyo: HomeAssistant, aioclient_mock, entry, caplog
 ) -> None:
-    """The earthquake service allows two WebSocket connections per IP address."""
+    """P2P allows two WebSocket connections per IP address; every entry shares one, so a third entry is like the
+    others: no log line, no unavailable sensor, and a frame reaches all three."""
     hass = tokyo
     mock_jma(aioclient_mock)
     entries = [entry]
@@ -439,11 +440,12 @@ async def test_a_third_entry_opens_no_earthquake_connection(
         entries.append(MockConfigEntry(domain=DOMAIN, title=title, unique_id=area, data={**ENTRY_DATA, "area": area}))
     for each in entries:
         await setup(hass, each)
-    assert [each.runtime_data.quake.enabled for each in entries] == [True, True, False]
-    assert sum("No earthquake connection" in record.getMessage() for record in caplog.records) == 1
-    assert hass.states.get("sensor.jma_sakai_last_earthquake").state == "unavailable"
-    assert hass.states.get("sensor.jma_chiyoda_last_earthquake").state != "unavailable"
-    assert hass.states.get("binary_sensor.jma_sakai_feed_problem").state == "off"  # not reported as a feed problem
+    assert not any("earthquake connection" in record.getMessage() for record in caplog.records)
+    for place in ("chiyoda", "osaka", "sakai"):
+        assert hass.states.get(f"sensor.jma_{place}_last_earthquake").state != "unavailable", place
+    hub = hass.data[DOMAIN]["quake_hub"]
+    hub._handle(_551([_pt("東京都", "東京千代田区大手町", 30)]), NOW)
+    assert all(each.runtime_data.quake.last_quake is not None for each in entries)
 
 
 def test_every_ward_of_a_designated_city_in_the_area_list_matches_with_and_without_the_city_character() -> None:

@@ -499,10 +499,7 @@ class _QuakeSocketSensor(JmaEntity, SensorEntity):
     def available(self) -> bool:
         if not super().available:
             return False
-        quake = self.runtime.quake
-        if not quake.enabled:
-            return False
-        down_since = quake.down_since
+        down_since = self.runtime.quake.down_since
         return down_since is None or dt_util.utcnow() - down_since <= HEALTH_QUAKE_MAX_DOWN
 
 

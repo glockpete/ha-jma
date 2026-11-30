@@ -56,7 +56,7 @@ async def test_no_route_to_jma_leaves_the_entry_retrying_with_nothing_started(
     unsubscribe = MagicMock()
     with (
         patch.object(AlertMemory, "async_listen_started", return_value=unsubscribe),
-        patch("custom_components.jma.quake_ws.QuakeClient.run", new=AsyncMock()) as quake_run,
+        patch("custom_components.jma.quake_ws.QuakeHub.run", new=AsyncMock()) as quake_run,
     ):
         await _first_setup(hass, entry)
         assert entry.state is ConfigEntryState.SETUP_RETRY
@@ -64,7 +64,7 @@ async def test_no_route_to_jma_leaves_the_entry_retrying_with_nothing_started(
         # nothing set up before the raise is left behind
         unsubscribe.assert_called_once_with()
         quake_run.assert_not_called()
-        assert not hass.data.get(DOMAIN, {}).get("quake_sockets")
+        assert not hass.data.get(DOMAIN, {}).get("quake_hub")
         assert er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id) == []
         assert not [s for s in hass.states.async_all() if "jma_chiyoda" in s.entity_id]
         assert not hasattr(entry, "runtime_data")
@@ -91,7 +91,7 @@ async def test_the_entry_sets_up_when_a_retry_finds_the_route_back(
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get("weather.jma_chiyoda").state != "unavailable"
-    assert hass.data[DOMAIN]["quake_sockets"] == {entry.entry_id}  # one socket, taken once
+    assert hass.data[DOMAIN]["quake_hub"].clients == [entry.runtime_data.quake]  # subscribed once
 
 
 async def test_one_core_feed_that_answers_keeps_the_entry_loaded(tokyo: HomeAssistant, aioclient_mock, entry) -> None:
@@ -138,7 +138,7 @@ async def test_core_feeds_that_answer_with_a_body_that_is_not_json_keep_the_entr
     assert not any(issubclass(c.last_error_type, JmaFetchError) for c in core)
     assert runtime.unreachable is False
     assert hass.states.get("weather.jma_chiyoda").state == "unavailable"
-    assert hass.data[DOMAIN]["quake_sockets"] == {entry.entry_id}
+    assert hass.data[DOMAIN]["quake_hub"].clients == [entry.runtime_data.quake]
 
 
 async def test_last_error_keeps_its_text_and_a_good_poll_clears_the_type(
