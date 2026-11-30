@@ -408,9 +408,11 @@ async def test_a_changed_option_reloads_the_entry(tokyo: HomeAssistant, aioclien
     assert entry.runtime_data is not runtime
 
 
-async def test_an_entry_without_any_stored_name_has_unknown_local_values(tokyo: HomeAssistant, aioclient_mock) -> None:
-    """Neither `area_name_ja` nor a Japanese `area_name`: the local values are unknown. The prefecture values work, and
-    so does the area (a ward entry does not need its name for it); see tests/test_quake_area.py for the legacy key."""
+async def test_an_entry_without_any_stored_name_still_has_the_local_values_of_its_stations(
+        tokyo: HomeAssistant, aioclient_mock) -> None:
+    """Neither `area_name_ja` nor a Japanese `area_name`: a station of JMA's list is placed by its municipality code,
+    so the local value is known all the same (only a station the list does not know needs the name). The prefecture
+    and the area work too; see tests/test_quake_area.py for the legacy key."""
     hass = tokyo
     data = {k: v for k, v in ENTRY_DATA.items() if k not in (CONF_AREA_NAME_JA, "area_name")}
     entry = MockConfigEntry(domain=DOMAIN, title=TITLE, unique_id=AREA, data=data)
@@ -424,7 +426,7 @@ async def test_an_entry_without_any_stored_name_has_unknown_local_values(tokyo: 
                  datetime(2026, 9, 26, 13, 12, tzinfo=JST))
     await hass.async_block_till_done()
     attrs = hass.states.get("sensor.jma_chiyoda_last_earthquake").attributes
-    assert attrs["pref_max_scale"] == 30 and attrs["local_scale"] is None and attrs["local_name"] is None
+    assert attrs["pref_max_scale"] == 30 and attrs["local_scale"] == 30 and attrs["local_name"] is None
     assert attrs["area_max_scale"] == 30
 
 

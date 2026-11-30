@@ -3,13 +3,18 @@
 551 = earthquake information (points[] carry pref, addr, scale); 556 = EEW, warning grade
 (areas[] carry pref, name, scaleFrom, scaleTo, arrivalTime); 552 = tsunami (recorded, not alerted).
 
-The place: the prefecture of an entry (from its office code), its area and the local name of its
-municipality (the Japanese name chosen at set-up). Three tiers, each inside the one before:
+The place: the prefecture of an entry (from its office code), its seismic area (地震情報／細分区域, from its class20
+code: seismic_area_data.py, generated from JMA's code table) and the local name of its municipality (the Japanese name
+chosen at set-up). Three tiers, each inside the one before:
   prefecture  a 551 point whose `pref` is the entry's;
-  area        only for the 23 special wards of Tokyo (東京都２３区): the point is the area-level row of the
-              23 wards, or its address starts with the name of one of the wards. An entry that has an area is
-              scoped to it (its events follow the area); every other entry is scoped to the prefecture;
-  local       the point's `addr`, with a leading prefecture word removed or not, STARTS with the local name.
+  area        the point is the area-level row of the entry's area (東京都２３区, 茨城県南部 ...), or a seismic intensity
+              station of the area (JMA's station list), or, for a station the list does not know, an address that
+              starts with the name of one of the area's municipalities. An entry with an area is scoped to it (its
+              earthquake and EEW events follow the area); an entry without one (a class20 code the table does not
+              have) is scoped to the prefecture;
+  local       a station of the entry's municipality (JMA's station list; for a part of a municipality, or a station
+              the list does not know: the point's `addr`, with a leading prefecture word removed or not, STARTS with
+              the local name).
 Addresses are compared as text (`startswith`, `==`, after NFKC), never as a pattern.
 """
 
@@ -24,12 +29,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .const import (
-    AREA_TOKYO_23,
     EEW_BACKFILL_MAX_AGE_S,
     EEW_FUTURE_TOLERANCE_S,
     PREFECTURES,
-    TOKYO_23_WARDS,
 )
+from .seismic_area_data import AREA_MEMBERS, AREA_NAMES, CLASS20_AREA, CLASS20_CITIES, STATIONS
 
 JST = timezone(timedelta(hours=9))
 _LOGGER = logging.getLogger(__name__)
@@ -74,20 +78,25 @@ def local_forms(local_name: Any) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class QuakePlace:
     """What an entry asks of the quake feed: its prefecture, the name of its municipality (None when unknown)
-    and, for the 23 wards of Tokyo only, its area (see `for_entry`)."""
+    and its seismic area (see `for_entry`)."""
 
     pref: str | None
     local_name: str | None = None
     area: str | None = None  # the area-level name P2P uses; None: the entry is scoped to the prefecture
-    area_members: tuple[str, ...] = ()  # the names an address of the area starts with
+    area_members: tuple[str, ...] = ()  # the names an address of the area starts with (NFKC)
+    area_code: int | None = None  # JMA's code of the area: a known station is placed by it
+    cities: tuple[str, ...] = ()  # the municipality codes whose stations are the entry's own (empty: by name)
 
     @classmethod
     def for_entry(cls, pref: str | None, local_name: str | None, class20: Any) -> QuakePlace:
-        """The place of an entry: its area is 東京都２３区 when its class20 code is one of the 23 wards, and none
-        otherwise (the rest of Tokyo, and every other prefecture, follow the prefecture)."""
-        if isinstance(class20, str) and class20 in TOKYO_23_WARDS:
-            return cls(pref, local_name, AREA_TOKYO_23, tuple(TOKYO_23_WARDS.values()))
-        return cls(pref, local_name)
+        """The place of an entry: the seismic area of its class20 code (JMA's code table), and the municipalities
+        whose stations are its own. A code the table does not have gets no area: the prefecture scope applies."""
+        code = CLASS20_AREA.get(class20) if isinstance(class20, str) else None
+        if code is None:
+            return cls(pref, local_name)
+        assert isinstance(class20, str)
+        return cls(pref, local_name, AREA_NAMES[code], AREA_MEMBERS[code], code,
+                   CLASS20_CITIES.get(class20, (class20,)))
 
     @property
     def scoped_to_area(self) -> bool:
@@ -97,15 +106,21 @@ class QuakePlace:
         return self.pref is not None and point_pref == self.pref
 
     def is_area(self, point_pref: Any, addr: Any) -> bool:
-        """A 551 point of the area: the area-level row (its address is the area name), or an address that, with
-        a leading prefecture word ("東京都" or "東京") removed, STARTS with the name of a member. `startswith`,
-        not `in`: a member's name inside another address ("東京八王子市港区町") does not count."""
+        """A 551 point of the area: the area-level row (its address is the area name), a station JMA's list places
+        in the area, or, for a station the list does not know, an address that (as written, or with a leading
+        prefecture word "東京都" or "東京" removed) STARTS with the name of a member. `startswith`, not `in`: a
+        member's name inside another address ("東京八王子市港区町") does not count."""
         if not self.area or self.pref is None or not self.is_pref(point_pref) or not isinstance(addr, str):
             return False
         text = _nfkc(addr)
         if text == _nfkc(self.area):
             return True
-        return self._without_prefecture(text).startswith(self.area_members)
+        station = STATIONS.get(text) if self.area_code is not None else None
+        if station is not None:
+            return station[0] == self.area_code
+        # JMA writes some members with the prefecture word (東京千代田区): compare without it on both sides as well
+        bare = tuple(self._without_prefecture(member) for member in self.area_members)
+        return text.startswith(self.area_members) or self._without_prefecture(text).startswith(bare)
 
     def _without_prefecture(self, text: str) -> str:
         """`text` with a leading prefecture word ("東京都" or "東京") removed, else as it is."""
@@ -122,10 +137,13 @@ class QuakePlace:
         熊本市南区, written without its 市)."""
         if not self.is_pref(point_pref) or not isinstance(addr, str):
             return False
+        text = _nfkc(addr)
+        station = STATIONS.get(text) if self.cities else None
+        if station is not None:
+            return station[1] in self.cities  # JMA's list says whose station it is
         forms = tuple(_nfkc(form) for form in local_forms(self.local_name))
         if not forms:
             return False
-        text = _nfkc(addr)
         candidates = [text, self._without_prefecture(text)]
         for qualifier in ADDRESS_QUALIFIERS.get(self.pref or "", ()):
             candidates += [c[len(qualifier):] for c in candidates if c.startswith(qualifier)]

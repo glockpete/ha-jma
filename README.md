@@ -106,8 +106,8 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
 - **Typhoons.** Every active storm with its track, wind, pressure and distance, and an alert when one is forecast
   to come near your home.
 - **Earthquakes.** The strongest shindo (震度, the Japanese intensity scale) in your prefecture and in your
-  municipality, and early warnings (緊急地震速報) as events. In the 23 special wards of Tokyo, these follow the
-  23 wards instead of the whole prefecture.
+  municipality, and early warnings (緊急地震速報) as events. These follow your seismic area (地震情報／細分区域,
+  for example `東京都２３区` or `茨城県南部`), not the whole prefecture.
 - **Tsunami.** The tsunami grade for your coast as a sensor, and events.
 - **Heat stroke.** The Ministry of the Environment's heat-stroke alerts (熱中症警戒アラート, heat-stroke alert, and
   熱中症特別警戒アラート, special heat-stroke alert), and the forecast heat index (WBGT,
@@ -378,7 +378,7 @@ automation:
           title: "{{ trigger.to_state.attributes.name_ja }} (level {{ trigger.to_state.attributes.new_level }})"
           message: "{{ trigger.to_state.attributes.headline }}"
 
-  # An earthquake early warning names your prefecture (in the 23 wards of Tokyo: the 23 wards).
+  # An earthquake early warning names your seismic area (in the 23 wards of Tokyo: 東京都２３区).
   - alias: "JMA early earthquake warning"
     triggers:
       - trigger: state
@@ -567,8 +567,8 @@ To enable one of them:
 
 | Event type | When it fires | Data |
 |---|---|---|
-| `earthquake` | A report of a quake includes a station in your scope: the area `東京都２３区` in the 23 special wards of Tokyo, the prefecture everywhere else. It fires again when the scope's maximum rises, when the local intensity rises or when the epicentre becomes known. A quake more than 10 minutes old, replayed from the history after a reconnect, does not fire. See [Earthquake values](#earthquake-values). | the [earthquake values](#earthquake-values), and `change` (`new`, `scale` or `detail`) |
-| `eew` | An early warning (緊急地震速報) names an area of your prefecture (in the 23 special wards of Tokyo: the area `東京都２３区`). It fires again for the same warning only if the forecast intensity rises. A warning issued more than 2 minutes ago does not fire. | `event_id`, `serial`, `origin_time`, `hypocenter`, `magnitude`, `pref`, `area` (your area; empty outside the 23 wards), `areas` (the matched areas of the warning), `predicted_scale`, `predicted_shindo`, `scale_from`, `scale_to`, `arrival_time`, `update` |
+| `earthquake` | A report of a quake includes a station in your scope: your seismic area (for example `東京都２３区` in the 23 special wards of Tokyo, `東京都多摩東部` in Hachioji), or the prefecture for a place without one. It fires again when the scope's maximum rises, when the local intensity rises or when the epicentre becomes known. A quake more than 10 minutes old, replayed from the history after a reconnect, does not fire. See [Earthquake values](#earthquake-values). | the [earthquake values](#earthquake-values), and `change` (`new`, `scale` or `detail`) |
+| `eew` | An early warning (緊急地震速報) names your seismic area (for example `東京都２３区`), or, for a place without one, an area of your prefecture. It fires again for the same warning only if the forecast intensity rises. A warning issued more than 2 minutes ago does not fire. | `event_id`, `serial`, `origin_time`, `hypocenter`, `magnitude`, `pref`, `area` (your seismic area; empty for a place without one), `areas` (the matched areas of the warning), `predicted_scale`, `predicted_shindo`, `scale_from`, `scale_to`, `arrival_time`, `update` |
 | `eew_cancelled` | An early warning that was announced is cancelled. | `event_id`, `serial`, `origin_time`, `hypocenter`, `magnitude`, `pref`, `area` |
 
 ### Tsunami
@@ -634,25 +634,34 @@ integration sorts the points into up to three scopes for your place:
 | Scope | A point is in it when | Who has it |
 |---|---|---|
 | Prefecture | its prefecture is the prefecture of your forecast office | every place |
-| Area | it is JMA's area-level row for the 23 wards (address `東京都２３区`), or its address starts with the name of one of the 23 wards | only places in the 23 special wards of Tokyo |
-| Local | it is in your prefecture and its address contains the Japanese name of your municipality | every place, where the name matches (see [Known limits](#known-limits)) |
+| Area | it is JMA's area-level row for your seismic area (地震情報／細分区域, for example `東京都２３区`), or JMA's list of seismic intensity stations puts the station in that area | every place (see below) |
+| Local | JMA's list of seismic intensity stations puts the station in your municipality; for a station the list does not know, or a place that is a part of a municipality, its address starts with the Japanese name of your municipality | every place |
 
-Details of the name match:
+Where the areas come from: JMA's code tables for its XML messages (個別コード表, the workbook
+`地震火山関連コード表.xlsx`) list each of the 4,362 seismic intensity stations with its municipality and the area
+(細分区域) of that municipality, 188 areas in all. `scripts/build_seismic_areas.py` turns that list into
+`custom_components/jma/seismic_area_data.py`, which gives every municipality of JMA's area list (1,805) its area.
+A place that is a part of a municipality (for example `釧路市阿寒`) or a whole designated city (`札幌市`, `大阪市`) gets
+the area of that municipality or of its wards.
 
-- Addresses are compared as plain text.
-- For a ward of a designated city, the name is also tried without its first `市` (city), because JMA writes it
-  that way. For example, `神戸市中央区` (Chuo ward, Kobe) matches both `神戸市中央区` and `神戸中央区`.
-- For the area, a leading `東京都` or `東京` (Tokyo) is ignored, and the ward can be any of the 23. For example,
-  `東京千代田区丸の内` is in the area.
-- The rest of Tokyo prefecture (the Tama cities and the islands) is not in the area. Nor is a point whose address
-  names no ward, such as `東京国際空港` (Tokyo International Airport).
-- A place anywhere else has no area, including a Tokyo municipality outside the 23 wards such as `八王子市`
-  (Hachioji). For such a place `area` is empty and everything follows the prefecture.
+Details of the match:
 
-**Which scope fires events.** For a place with an area, the `earthquake` and `eew` events follow the area. For
-every other place they follow the prefecture. For a ward of Tokyo, only the early warning's area `東京都２３区`
-counts. A report that raises only the prefecture's maximum fires nothing for a place with an area, so a quake
-felt only in Tama or on the islands fires nothing for a ward. `sensor.jma_<place>_last_earthquake` still shows
+- Addresses are compared as plain text, after full-width and half-width forms are made the same.
+- A station of JMA's list is placed by the list, so `東京国際空港` (Tokyo International Airport, in 大田区) is in the
+  area `東京都２３区`, and a Tama station is not.
+- A station the list does not know (a new or renamed one) is in the area when its address starts with the name of
+  one of the area's municipalities, with or without a leading prefecture word (`東京都`, `東京`).
+- For the local values without the list, a ward of a designated city is also tried without its first `市` (city),
+  because JMA writes it that way. For example, `神戸市中央区` (Chuo ward, Kobe) matches both `神戸市中央区` and
+  `神戸中央区`.
+- A place whose municipality code is not in the table (none is today) has no area: `area` is empty and everything
+  follows the prefecture.
+
+**Which scope fires events.** For a place with an area, the `earthquake` and `eew` events follow the area. For a
+place without one they follow the prefecture. Only the early warning's area of your place counts (for a ward of
+Tokyo: `東京都２３区`). A report that raises only the prefecture's maximum fires nothing for a place with an area, so
+a quake felt only in Tama or on the islands fires nothing for a ward, and one felt only in the wards fires nothing
+for Tama. `sensor.jma_<place>_last_earthquake` still shows
 the newest quake, whatever its scope.
 
 **`change`** in the `earthquake` event says why it fired:
@@ -666,7 +675,7 @@ The sensor attributes and the `earthquake` event carry these values:
 | Name | Meaning |
 |---|---|
 | `pref`, `local_name` | The prefecture and the municipality name the values are for. |
-| `area` | `東京都２３区` for a place in the 23 special wards of Tokyo; empty for every other place. |
+| `area` | The seismic area of your place (for example `東京都２３区`, `東京都多摩東部`, `大阪府北部`); empty for a place without one. |
 | `pref_max_scale`, `pref_shindo` | The highest intensity reported by a point in the prefecture, as the P2P code (10 to 70) and as the shindo label (`1`, `2`, `3`, `4`, `5-`, `5- or more`, `5+`, `6-`, `6+`, `7`). |
 | `area_max_scale`, `area_shindo` | The same for the points of the area. Unknown when none reported, and always unknown for a place without an area. |
 | `local_scale`, `local_shindo` | The same for the local points. Unknown when none reported. |
@@ -804,11 +813,12 @@ an earthquake connection had a repair issue too. Every entry now shares one conn
   21 October in 2026); outside it the sensor is `unknown` with `season` `false`, and a file that is not out yet on the
   first days is `unknown` too. The list of points is the Ministry's `wbgt_point_master-20260515.csv` (841 points in
   service); a point the Ministry adds or renumbers is missing here until the list in the integration is regenerated.
-- **Only the 23 special wards of Tokyo have an area.** Everywhere else, including the Tama cities and the islands
-  of Tokyo, earthquake events and early warnings follow the whole prefecture. The finer areas of other
-  prefectures are not mapped.
-- The earthquake values for the prefecture work everywhere. The `local_*` values depend on the name match in
-  [Earthquake values](#earthquake-values), which has the limits listed below.
+- **The seismic areas are those of JMA's code table** of 18 November 2026. A municipality merged or a station added
+  later is placed by name until the table is regenerated with `scripts/build_seismic_areas.py`. A place that is a
+  part of a municipality (`釧路市阿寒`, `仙台市東部`) gets its `local_*` values by name only.
+- The earthquake values for the prefecture and the area work everywhere. The `local_*` values come from JMA's
+  station list, and for the rest from the name match in [Earthquake values](#earthquake-values), which has the
+  limits listed below.
 - The overview text and the warning names are in Japanese. The integration's own interface text is in English
   and Japanese.
 
