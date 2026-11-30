@@ -116,6 +116,18 @@ def location_data(location: tuple[float, float] | None) -> dict[str, Any]:
 LOCATION_KEYS = (CONF_FOLLOW_HOME, CONF_LATITUDE, CONF_LONGITUDE)
 
 
+def bilingual_label(row: Any, code: str) -> str | None:
+    """"name / enName (code)" for an office or a municipality of the area list: 東京都 / Tokyo (130000). A row without
+    an English name keeps "name (code)"; a row without a name is not a row of the list (None)."""
+    name = row.get("name") if isinstance(row, dict) else None
+    en = row.get("enName") if isinstance(row, dict) else None
+    if not isinstance(name, str) or not name:
+        return None
+    if isinstance(en, str) and en and en != name:
+        return f"{name} / {en} ({code})"
+    return f"{name} ({code})"
+
+
 def area_chain(area_json: dict[str, Any], class20: str) -> tuple[str, str]:
     """(class10, office) for a class20 code."""
     c15 = area_json["class20s"][class20]["parent"]
@@ -204,8 +216,9 @@ class JmaConfigFlow(ConfigFlow, domain=DOMAIN):
             self._office = user_input[CONF_OFFICE]
             return await self.async_step_area()
         try:
-            options = [SelectOptionDict(value=code, label=f"{o['name']} ({code})")
-                       for code, o in sorted(self._area_json["offices"].items())]
+            options = [SelectOptionDict(value=code, label=label)
+                       for code, o in sorted(self._area_json["offices"].items())
+                       if (label := bilingual_label(o, code)) is not None]
         except _SHAPE_ERRORS as err:
             _LOGGER.warning("The JMA area list is not in the expected shape: %r", err)
             options = []
@@ -229,7 +242,8 @@ class JmaConfigFlow(ConfigFlow, domain=DOMAIN):
             for code, c20 in sorted(self._area_json["class20s"].items()):
                 try:
                     if area_chain(self._area_json, code)[1] == self._office:
-                        options.append(SelectOptionDict(value=code, label=f"{c20['name']} ({code})"))
+                        if (label := bilingual_label(c20, code)) is not None:
+                            options.append(SelectOptionDict(value=code, label=label))
                 except (LookupError, TypeError, AttributeError):
                     continue
         except _SHAPE_ERRORS as err:

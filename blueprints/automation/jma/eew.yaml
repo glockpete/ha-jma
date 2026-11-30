@@ -1,0 +1,58 @@
+blueprint:
+  name: JMA earthquake early warning (緊急地震速報)
+  description: >
+    Runs your actions when an earthquake early warning names an area of the place's prefecture (in the 23 wards of
+    Tokyo: the 23 wards), and again when its forecast intensity rises. Do not rely on this alone for safety.
+  domain: automation
+  source_url: https://github.com/glockpete/ha-jma/blob/main/blueprints/automation/jma/eew.yaml
+  input:
+    alerts:
+      name: JMA alerts entity
+      description: The event entity of the place (event.jma_<place>_alerts).
+      selector:
+        entity:
+          filter:
+            - integration: jma
+              domain: event
+    min_scale:
+      name: Lowest forecast intensity
+      description: Only warnings forecasting at least this intensity (震度) for one of the matched areas.
+      default: "0"
+      selector:
+        select:
+          options:
+            - { label: "Any", value: "0" }
+            - { label: "震度3", value: "30" }
+            - { label: "震度4", value: "40" }
+            - { label: "震度5弱", value: "45" }
+            - { label: "震度5強", value: "50" }
+            - { label: "震度6弱", value: "55" }
+    notify:
+      name: Actions
+      description: >
+        What to do. The variables `title` and `message` hold a ready-made text, and `event` holds every field of
+        the event (see the README of JMA Weather (Unofficial), Events).
+      selector:
+        action: {}
+mode: queued
+max: 10
+triggers:
+  - trigger: state
+    entity_id: !input alerts
+variables:
+  min_scale: !input min_scale
+  event: "{{ trigger.to_state.attributes }}"
+  title: "緊急地震速報 / Earthquake early warning"
+  message: >
+    Expected shindo {{ event.predicted_shindo }} in {{ (event.areas or []) | join(', ') }}
+    ({{ event.hypocenter or 'epicentre unknown' }}, M{{ event.magnitude or '?' }}).
+conditions:
+  - condition: template
+    # A real event: not the state restored after a restart or a reload of the entry.
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state != "unavailable"
+         and trigger.to_state.state not in ["unavailable", "unknown"] }}
+  - condition: template
+    value_template: >
+      {{ event.event_type == "eew" and (event.predicted_scale or 0) | int >= min_scale | int }}
+actions: !input notify
