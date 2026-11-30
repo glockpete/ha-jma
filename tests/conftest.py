@@ -66,6 +66,7 @@ ENTRY_DATA = {
     "class10": "130010",
     "station_primary": "44132",
     "station_secondary": "44132",
+    "follow_home": True,  # the first entry follows Home Assistant's home (config entry 1.2)
 }
 OTHER_STATION = "62016"
 # What the quake part asks of the feed for that entry: its prefecture (office 130000) and its local name.

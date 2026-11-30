@@ -179,7 +179,18 @@ You can add more places the same way. Each municipality can be set up once.
 |---|---|---|
 | JMA forecast office | Forecast office (府県予報区) | The prefecture-level forecast office that publishes the forecast and warnings for your area. |
 | Warnings area | Ward / municipality for warnings (市区町村) | The ward or municipality the warnings are read for, from the list of that forecast office. |
+| Where is this place? (from the second entry on) | Use Home Assistant's home | On: the place moves with the home set in Settings. Off: the point on the map is used. |
+| | Location | The point the AMeDAS stations, the rain nowcast, the hourly forecast, the heat index, the typhoon and volcano distances are read for. Used when the switch above is off; it must be in Japan. |
 | Confirm | none | |
+
+**The place of an entry.** The first entry uses Home Assistant's home and follows it when it moves. From the second
+entry on, set-up asks where the place is: the home, or a point on the map. The switch starts off and the map at the
+home, because a second place is most often somewhere else. The point must lie in a box round Japan (20–46° N,
+122–154.5° E); outside it the dialog says "The location must be in Japan." The warnings are always those of the
+municipality you picked, whatever the point. Every coordinate-based value reads the entry's place: the two AMeDAS
+stations, the rain nowcast, キキクル and the rain outlook, the hourly forecast, the heat-index point, the typhoon
+distance and the volcano distance. You can change the place later under [Options](#options) or
+[Reconfigure](#reconfigure).
 
 The **Confirm** dialog says:
 
@@ -239,8 +250,10 @@ is titled **JMA options**. Each field starts with the value the entry uses now.
 |---|---|
 | Primary AMeDAS station id | The nearest AMeDAS station that measures temperature; its readings come first. |
 | Secondary AMeDAS station id (type A) | The nearest type A station, used for pressure and for any value the primary station does not report. |
-| Volcano distance (km) | A volcano bulletin that names no municipality counts for the volcano sensor when the volcano is within this distance of Home Assistant's home. A bulletin that names municipalities counts when yours is one of them, whatever the distance. 0 turns the distance rule off. See [Volcanoes](#volcanoes). |
+| Volcano distance (km) | A volcano bulletin that names no municipality counts for the volcano sensor when the volcano is within this distance of the entry's place (Home Assistant's home unless set otherwise). A bulletin that names municipalities counts when yours is one of them, whatever the distance. 0 turns the distance rule off. See [Volcanoes](#volcanoes). |
 | Enable the jma.simulate test action | Lets the jma.simulate action fire test alerts at this entry; leave it off in normal use. See [Test your automations](#test-your-automations). |
+| Use Home Assistant's home | On: the place moves with the home set in Settings. Off: the point on the map is used. |
+| Location | Used when the switch above is off; it must be in Japan. A changed place with the station ids left as they are gets the stations nearest to it. |
 
 What happens when you submit:
 
@@ -266,30 +279,32 @@ The volcano distance is a whole number of kilometres from 0 to 500. A form submi
 
 ### Reconfigure
 
-Use **Reconfigure** when a weather station has closed or changed its id, or when you want the nearest stations
-picked again.
+Use **Reconfigure** when a weather station has closed or changed its id, when you want the nearest stations
+picked again, or to move the entry's place.
 
 1. Go to **Settings > Devices & services > JMA Weather (Unofficial)**.
 2. Select the three dots of the entry and select **Reconfigure**.
-3. The dialog is titled **Pick the stations again**. It has no field. It says:
+3. The dialog is titled **Pick the place and the stations again**. Its fields are **Use Home Assistant's home** and
+   **Location**, as in set-up, each with the entry's place now. It says:
 
    > Warnings stay for 千代田区 (1310100).
    >
-   > The agency's tables now give: observations from 東京 44132 (1.9 km), with 東京 44132 (1.9 km) for pressure and
-   > any missing values.
+   > For the place the entry has now, the agency's tables give: observations from 東京 44132 (1.9 km), with 東京 44132
+   > (1.9 km) for pressure and any missing values. A place changed below gets the stations nearest to it.
    >
-   > Submit to use these stations and refresh the area names. A station id typed under Configure is replaced.
+   > Submit to use these stations and refresh the area names. A station id or a place typed under Configure is
+   > replaced.
 
-4. Submit.
+4. Change the place if you want to, and submit.
 
 What it does:
 
-- It fetches JMA's area list and station table again and picks the two AMeDAS stations nearest to the home of
-  Home Assistant, the way set-up does.
+- It fetches JMA's area list and station table again and picks the two AMeDAS stations nearest to the entry's place
+  (the one in the form), the way set-up does.
 - It refreshes the area names stored in the entry. An entry made before 0.6 gains its Japanese area name this way.
 - The municipality and the entry title do not change. If you renamed the entry, the name stays.
-- A station id typed under Configure is dropped, so that the picked stations apply. The setting **Enable the
-  jma.simulate test action** stays as it was.
+- A station id or a place typed under Configure is dropped, so that the picked stations and the place in the form
+  apply. The settings **Enable the jma.simulate test action** and **Volcano distance** stay as they were.
 - The entry reloads by itself if it is set up and a setting changed.
 
 It ends with one of these messages:
@@ -302,15 +317,18 @@ It ends with one of these messages:
 
 ### When the home moves
 
-The rain nowcast, the キキクル and rain-outlook values, the hourly forecast and the typhoon distance are read for
-the home location of Home Assistant. If you change the latitude or longitude in **Settings > System > General**, the
-entry reloads by itself and uses the new place. No restart is needed, and the rain tile follows. Saving the same
+An entry that uses Home Assistant's home (the first one, and any other with **Use Home Assistant's home** on) reads
+its coordinate-based values for the home. If you change the latitude or longitude in **Settings > System > General**,
+the entry reloads by itself and uses the new place. An entry with a place of its own does not move. No restart is needed, and the rain tile follows. Saving the same
 place again, or changing something else in that dialog (units, time zone, name or elevation), does not reload it.
 The reload follows the event Home Assistant fires when that dialog saves. A home set in `configuration.yaml` and
 changed there, then applied with the `homeassistant.reload_core_config` action, fires no such event: reload the
 entry from its menu, or restart Home Assistant.
 
 The two weather stations are not picked again when the home moves. Run [Reconfigure](#reconfigure) for that.
+
+An entry made before per-entry places is updated once, at its first start with this release, to use Home Assistant's
+home, as it did. Its unique id and its entity ids do not change.
 
 ### When JMA cannot be reached
 
@@ -905,7 +923,8 @@ Where a service states no rate limit, none is given here. The intervals in
 ## Privacy
 
 - State attributes stay inside your Home Assistant installation.
-- The radar-frames sensor has an attribute `home` that holds the home coordinates of Home Assistant.
+- The radar-frames sensor has an attribute `home` that holds the coordinates of the entry's place (Home Assistant's
+  home unless set otherwise).
 - The typhoon attributes hold the distance from your home location, and the closest point of the forecast track to
   it, with its time.
 - The hourly forecast is requested from Open-Meteo for your home location, rounded to four decimals. Open-Meteo

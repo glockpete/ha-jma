@@ -41,7 +41,7 @@ async def test_reconfigure_shows_the_stations_picked_now_and_updates_the_entry_i
 
     result = await _start(hass, entry)
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "reconfigure"
-    assert result.get("data_schema") is None  # a confirm form: no field
+    assert set(result["data_schema"].schema) == {"follow_home", "location"}  # the place; the stations follow from it
     placeholders = result["description_placeholders"]
     assert placeholders["area"] == "千代田区 (1310100)"
     assert placeholders["primary"] == "東京 44132 (1.9 km)"

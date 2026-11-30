@@ -20,14 +20,37 @@
           "area": "The ward or municipality the warnings are read for, from the list of that forecast office."
         }
       },
+      "location": {
+        "title": "Where is this place?",
+        "description": "This entry can follow Home Assistant's home, or read the weather, rain, heat index, typhoon distance and volcano distance at a point of its own. The warnings stay for the municipality you picked.",
+        "data": {
+          "follow_home": "Use Home Assistant's home",
+          "location": "Location"
+        },
+        "data_description": {
+          "follow_home": "On: the place moves with the home set in Settings. Off: the point on the map is used.",
+          "location": "The point the AMeDAS stations, the rain nowcast, the hourly forecast, the heat index, the typhoon and volcano distances are read for. Used when the switch above is off; it must be in Japan."
+        }
+      },
       "confirm": {
         "title": "Confirm",
         "description": "Warnings for {area}.\n\nObservations: {primary}, with {secondary} for pressure and any missing values."
       },
       "reconfigure": {
-        "title": "Pick the stations again",
-        "description": "Warnings stay for {area}.\n\nThe agency's tables now give: observations from {primary}, with {secondary} for pressure and any missing values.\n\nSubmit to use these stations and refresh the area names. A station id typed under Configure is replaced."
+        "title": "Pick the place and the stations again",
+        "description": "Warnings stay for {area}.\n\nFor the place the entry has now, the agency's tables give: observations from {primary}, with {secondary} for pressure and any missing values. A place changed below gets the stations nearest to it.\n\nSubmit to use these stations and refresh the area names. A station id or a place typed under Configure is replaced.",
+        "data": {
+          "follow_home": "Use Home Assistant's home",
+          "location": "Location"
+        },
+        "data_description": {
+          "follow_home": "On: the place moves with the home set in Settings. Off: the point on the map is used.",
+          "location": "The point the AMeDAS stations, the rain nowcast, the hourly forecast, the heat index, the typhoon and volcano distances are read for. Used when the switch above is off; it must be in Japan."
+        }
       }
+    },
+    "error": {
+      "outside_japan": "The location must be in Japan."
     },
     "abort": {
       "already_configured": "This area is already set up.",
@@ -45,19 +68,24 @@
           "station_primary": "Primary AMeDAS station id",
           "station_secondary": "Secondary AMeDAS station id (type A)",
           "volcano_radius_km": "Volcano distance (km)",
-          "debug_simulate": "Enable the jma.simulate test action"
+          "debug_simulate": "Enable the jma.simulate test action",
+          "follow_home": "Use Home Assistant's home",
+          "location": "Location"
         },
         "data_description": {
           "station_primary": "The nearest AMeDAS station that measures temperature; its readings come first.",
           "station_secondary": "The nearest type A station, used for pressure and for any value the primary station does not report.",
-          "volcano_radius_km": "A volcano bulletin that names no municipality counts for the volcano sensor when the volcano is within this distance of Home Assistant's home. A bulletin that names municipalities counts when yours is one of them, whatever the distance. 0 turns the distance rule off.",
-          "debug_simulate": "Lets the jma.simulate action fire test alerts at this entry; leave it off in normal use."
+          "volcano_radius_km": "A volcano bulletin that names no municipality counts for the volcano sensor when the volcano is within this distance of the entry's place (Home Assistant's home unless set otherwise). A bulletin that names municipalities counts when yours is one of them, whatever the distance. 0 turns the distance rule off.",
+          "debug_simulate": "Lets the jma.simulate action fire test alerts at this entry; leave it off in normal use.",
+          "follow_home": "On: the place moves with the home set in Settings. Off: the point on the map is used.",
+          "location": "Used when the switch above is off; it must be in Japan. A changed place with the station ids left as they are gets the stations nearest to it."
         }
       }
     },
     "error": {
       "invalid_station": "An AMeDAS station id is five digits, for example 44071.",
-      "unknown_station": "No AMeDAS station has this id in the agency's table. Check the id, for example 44071."
+      "unknown_station": "No AMeDAS station has this id in the agency's table. Check the id, for example 44071.",
+      "outside_japan": "The location must be in Japan."
     }
   },
   "entity": {
