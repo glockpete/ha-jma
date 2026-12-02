@@ -421,11 +421,9 @@ class EewTracker:
     def feed(self, msg: Any, now: datetime, backfill: bool = False) -> list[dict[str, Any]]:
         if not isinstance(msg, dict) or msg.get("code") != 556 or msg.get("test") is True:
             return []
-        issue = msg.get("issue") or {}
+        issue = _object(msg.get("issue"))
         event_id = str(issue.get("eventId") or "")
         if not event_id:
-            return []
-        if not self._fresh_enough(event_id, parse_p2p_time(issue.get("time")), now, backfill):
             return []
         # A cancelled id is remembered as long as a replay of its alert can still pass _fresh_enough: with a
         # slow host clock that is the age limit plus the future tolerance, counted from when we saw the cancel.
@@ -435,10 +433,19 @@ class EewTracker:
         # An id is of no use once a replay of it can no longer pass _fresh_enough: forget it after ALERTED_KEEP, and
         # never hold more than ALERTED_MAX (a flood of distinct ids must not grow the memory for good).
         self._alerted = {key: seen for key, seen in self._alerted.items() if now - seen[1] <= ALERTED_KEEP}
+        issued = parse_p2p_time(_text(issue.get("time")))
+        cancelled = msg.get("cancelled") is True
+        if cancelled and event_id in self._alerted:
+            # Cancellation for an already-alerted EEW must still be emitted on reconnect after 120 s.
+            if issued is not None and (now - issued).total_seconds() < -EEW_FUTURE_TOLERANCE_S:
+                self._fresh_enough(event_id, issued, now, backfill)
+                return []
+        elif not self._fresh_enough(event_id, issued, now, backfill):
+            return []
         if event_id in self._cancelled:
             return []
-        quake = msg.get("earthquake") or {}
-        hypo = quake.get("hypocenter") or {}
+        quake = _object(msg.get("earthquake"))
+        hypo = _object(quake.get("hypocenter"))
         base = {
             "event_id": event_id,
             "serial": issue.get("serial"),
@@ -448,12 +455,14 @@ class EewTracker:
             "pref": self.pref,
             "area": self.area,
         }
-        if msg.get("cancelled") is True:
+        if cancelled:
             self._cancelled[event_id] = now
             if self._alerted.pop(event_id, None) is None:
                 return []
             return [{"type": "eew_cancelled", **base}]
-        areas = [a for a in msg.get("areas") or [] if eew_area_matches(a, self.pref, self.area)]
+        raw_areas = msg.get("areas")
+        areas = [a for a in (raw_areas if isinstance(raw_areas, list) else ())
+                 if isinstance(a, dict) and eew_area_matches(a, self.pref, self.area)]
         if not areas:
             return []
         area = max(areas, key=self._predicted)  # the strongest matched area gives the numbers (ties: first)

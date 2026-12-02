@@ -29,7 +29,7 @@ def _load(path: Path):
 def test_english_and_japanese_translations_have_the_same_keys():
     en = set(_keys(_load(COMPONENT / "translations" / "en.json")))
     ja = set(_keys(_load(COMPONENT / "translations" / "ja.json")))
-    assert en == ja and len(en) == 97  # the interface texts and the title
+    assert en == ja and len(en) == 98  # the interface texts and the title
 
 
 def test_every_form_field_has_a_data_description_in_both_languages():
@@ -56,7 +56,7 @@ def test_strings_json_is_not_shipped():
 def test_manifest():
     manifest = _load(COMPONENT / "manifest.json")
     assert manifest["requirements"] == []  # Home Assistant itself requires Pillow
-    assert manifest["version"] == "0.9.0" == VERSION
+    assert manifest["version"] == "0.9.1" == VERSION
     for key in ("domain", "documentation", "issue_tracker", "codeowners", "name", "version"):
         assert manifest[key], key
 

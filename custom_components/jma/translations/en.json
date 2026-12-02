@@ -86,7 +86,8 @@
     "error": {
       "invalid_station": "An AMeDAS station id is five digits, for example 44071.",
       "unknown_station": "No AMeDAS station has this id in the agency's table. Check the id, for example 44071.",
-      "outside_japan": "The location must be in Japan."
+      "outside_japan": "The location must be in Japan.",
+      "home_outside_japan": "Home Assistant's home is outside Japan. Turn the switch off and pick the place in Japan on the map."
     }
   },
   "entity": {

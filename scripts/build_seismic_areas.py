@@ -17,7 +17,7 @@ The municipality codes are those of the class20s of JMA's area list, which the c
         of 釧路市 0120600): the area of that municipality;
     R3  the code is a whole designated city of the area list (札幌市 0110000), or a part of one (仙台市東部 0410001),
         and the sheet has its wards (by code: those between the city's code and the next class20 code): their area, when they all have one and the
-        same. A city whose wards lie in two areas (大阪市: 大阪府北部 and 大阪府南部) gets none: it keeps the scope of its
+        same. A city whose wards lie in more than one area gets none: it keeps the scope of its
         prefecture, wider and never missing a quake.
 
 Anything else is refused (the script stops), so the table never guesses.

@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "jma"
-VERSION: Final = "0.9.0"
+VERSION: Final = "0.9.1"
 # Names the product and its version only; some services reject the default Python user agent.
 USER_AGENT: Final = f"ha-jma/{VERSION}"
 # The most bytes of one HTTP answer that are read (after decompression). The largest file the integration
@@ -481,7 +481,7 @@ VOLCANO_KINDS: Final[dict[str, tuple[int, bool, str, str]]] = {
     "36": (2, False, "sea", "Caution advised for the sea area in the vicinity of the volcano"),
 }
 # A bulletin that lists no municipality is matched by distance: the volcano counts when it lies within this many
-# km of Home Assistant's home (option `volcano_radius_km`, 0 turns the distance rule off). A bulletin that lists
+# km of the entry's place (Home Assistant's home unless set otherwise; option `volcano_radius_km`, 0 turns the distance rule off). A bulletin that lists
 # municipalities is matched by them alone. The 50 km default is this integration's own choice, not a JMA figure.
 VOLCANO_RADIUS_DEFAULT_KM: Final = 50
 VOLCANO_RADIUS_MAX_KM: Final = 500

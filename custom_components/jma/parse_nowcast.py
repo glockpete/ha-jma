@@ -164,11 +164,39 @@ class RainArming:
     push in the middle of an episode).
     """
 
-    def __init__(self, lead_minutes: int = 30, rearm: timedelta = RAIN_REARM) -> None:
-        self.armed = True
+    def __init__(
+        self,
+        lead_minutes: int = 30,
+        rearm: timedelta = RAIN_REARM,
+        memory: dict[str, Any] | None = None,
+    ) -> None:
+        self._memory: dict[str, Any] = memory if memory is not None else {}
+        self.dirty = False
+        armed = self._memory.get("armed")
+        self.armed: bool = armed if isinstance(armed, bool) else True
         self._lead = lead_minutes
         self._rearm = rearm
-        self._dry_since: datetime | None = None
+        self._dry_since: datetime | None = self._read_dry_since(self._memory.get("dry_since"))
+
+    @staticmethod
+    def _read_dry_since(raw: Any) -> datetime | None:
+        if not isinstance(raw, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else None
+
+    def _sync_memory(self) -> None:
+        state: dict[str, Any] = {
+            "armed": self.armed,
+            "dry_since": self._dry_since.isoformat() if self._dry_since is not None else None,
+        }
+        if self._memory != state:
+            self._memory.clear()
+            self._memory.update(state)
+            self.dirty = True
 
     def update(self, summary: RainSummary, now: datetime) -> bool:
         wet = any((s["band"] or 0) >= RAIN_BAND_RAIN for s in summary.series)
@@ -179,13 +207,14 @@ class RainArming:
             self._dry_since = self._dry_since or now
             if not self.armed and now - self._dry_since >= self._rearm:
                 self.armed = True
+        fired = False
         if summary.raining_now:
             self.armed = False  # this episode has started; no "arriving" push in the middle of it
-            return False
-        if self.armed and summary.minutes_to_rain is not None and summary.minutes_to_rain <= self._lead:
+        elif self.armed and summary.minutes_to_rain is not None and summary.minutes_to_rain <= self._lead:
             self.armed = False
-            return True
-        return False
+            fired = True
+        self._sync_memory()
+        return fired
 
 
 class WetHold:

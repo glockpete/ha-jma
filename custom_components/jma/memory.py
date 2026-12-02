@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from datetime import datetime
 from typing import Any, TypedDict
 
 from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
@@ -51,10 +52,11 @@ class MemoryData(TypedDict):
     heat: list[str]
     tsunami: dict[str, Any]
     volcano: dict[str, Any]
+    rain: dict[str, Any]
 
 
 def empty_memory() -> MemoryData:
-    return {"typhoon": {}, "heat": [], "tsunami": {}, "volcano": {}}
+    return {"typhoon": {}, "heat": [], "tsunami": {}, "volcano": {}, "rain": {}}
 
 
 def _clean_typhoon(value: Any) -> dict[str, Any]:
@@ -113,6 +115,22 @@ def _clean_volcano(value: Any) -> dict[str, Any]:
     return out
 
 
+def _clean_rain(value: Any) -> dict[str, Any]:
+    """{"armed": bool, "dry_since": ISO-8601 string with offset | None}; anything else drops."""
+    if not isinstance(value, dict) or not isinstance(value.get("armed"), bool):
+        return {}
+    raw_dry = value.get("dry_since")
+    dry_since: str | None = None
+    if isinstance(raw_dry, str):
+        try:
+            parsed = datetime.fromisoformat(raw_dry)
+        except ValueError:
+            parsed = None
+        if parsed is not None and parsed.tzinfo is not None:
+            dry_since = raw_dry
+    return {"armed": value["armed"], "dry_since": dry_since}
+
+
 class AlertMemory:
     """One small JSON file per config entry (.storage/jma.<entry_id>.alert_memory)."""
 
@@ -143,6 +161,10 @@ class AlertMemory:
     def volcano(self) -> dict[str, Any]:
         return self.data["volcano"]
 
+    @property
+    def rain(self) -> dict[str, Any]:
+        return self.data["rain"]
+
     async def async_load(self) -> None:
         """A missing or damaged file is an empty memory: the worst case is one repeated alert.
         Entries of the wrong shape are dropped one by one, never raised later inside a poll."""
@@ -158,6 +180,7 @@ class AlertMemory:
             "heat": _clean_heat(sections.get("heat")),
             "tsunami": _clean_tsunami(sections.get("tsunami")),
             "volcano": _clean_volcano(sections.get("volcano")),
+            "rain": _clean_rain(sections.get("rain")),
         }
 
     @callback

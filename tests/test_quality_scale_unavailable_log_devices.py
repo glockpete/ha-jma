@@ -307,7 +307,9 @@ async def test_the_log_changes_neither_the_back_off_nor_the_bookkeeping(hass, ca
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-    assert [w for w in waits if w in (1, 2, 4, 8)] == [1, 2, 4]  # the back-off doubles as it always did
+    backoff_waits = [w for w in waits if 0 < w < 20]
+    assert len(backoff_waits) == 3  # the back-off doubles as it always did
+    assert all(base <= w <= base * 1.25 for w, base in zip(backoff_waits, (1, 2, 4), strict=True))
     assert pings[0] is True and connected is True and qc.down_since == began
 
 

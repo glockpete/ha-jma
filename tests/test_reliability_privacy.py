@@ -329,7 +329,7 @@ async def test_the_back_off_uses_the_injectable_wait_and_a_monotonic_clock(hass:
     done = asyncio.Event()
 
     async def wait(seconds: float) -> None:
-        if seconds in (1, 2, 4, 8):
+        if 0 < seconds < 20:
             waits.append(seconds)
         if len(waits) >= 4:
             done.set()
@@ -349,7 +349,8 @@ async def test_the_back_off_uses_the_injectable_wait_and_a_monotonic_clock(hass:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    assert waits == [1, 2, 4, 8]
+    assert len(waits) == 4
+    assert all(base <= w <= base * 1.25 for w, base in zip(waits, (1, 2, 4, 8), strict=True))
 
 
 async def test_the_tsunami_retry_is_awaited_when_its_connection_ends(hass: HomeAssistant) -> None:

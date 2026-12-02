@@ -473,12 +473,14 @@ class NowcastState:
 
 class NowcastCoordinator(_JmaCoordinator[NowcastState]):
     def __init__(self, hass: HomeAssistant, entry: JmaConfigEntry, api: JmaApi, cfg: JmaConfig,
-                 fire: FireCallback) -> None:
+                 fire: FireCallback, memory: dict[str, Any] | None = None,
+                 save: Callable[[], None] | None = None) -> None:
         super().__init__(hass, entry, api, cfg, "nowcast", INTERVAL_NOWCAST)
         self._fire = fire
         self._tile = tile_for(cfg.latitude, cfg.longitude, NOWCAST_ZOOM)
         self._bands: dict[tuple[str, str], int | None] = {}
-        self._arming = RainArming()
+        self._save: Callable[[], None] = save or (lambda: None)
+        self._arming = RainArming(memory=memory)
         self._wet_hold = WetHold()
         # Set once the event entity exists: an episode judged on the first poll (before the
         # platforms are set up) would be disarmed with nobody listening, and never pushed.
@@ -511,15 +513,20 @@ class NowcastCoordinator(_JmaCoordinator[NowcastState]):
         rain = rain_series(basetime, list(zip(valid, bands, strict=False)))
         wet = self._wet_hold.update(
             basetime, None if rain.series[0]["band"] is None else rain.raining_now)
-        if self.alerts_ready and self._arming.update(rain, dt_util.utcnow()):
-            first = next(s for s in rain.series[1:] if s["minutes"] == rain.minutes_to_rain)
-            self._fire("rain_arriving", {
-                "minutes": rain.minutes_to_rain,
-                "band": first["band"],
-                "mmh_upper": first["mmh_upper"],
-                "time": first["time"],
-                "max_mmh": rain.max_mmh,
-            })
+        if self.alerts_ready:
+            fired = self._arming.update(rain, dt_util.utcnow())
+            if self._arming.dirty:
+                self._arming.dirty = False
+                self._save()
+            if fired:
+                first = next(s for s in rain.series[1:] if s["minutes"] == rain.minutes_to_rain)
+                self._fire("rain_arriving", {
+                    "minutes": rain.minutes_to_rain,
+                    "band": first["band"],
+                    "mmh_upper": first["mmh_upper"],
+                    "time": first["time"],
+                    "max_mmh": rain.max_mmh,
+                })
         return NowcastState(basetime, past, forecast, rain, wet)
 
 

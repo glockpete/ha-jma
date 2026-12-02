@@ -85,29 +85,39 @@ def parse_hourly(data: Any) -> list[Forecast]:
     try:
         hourly = data["hourly"]
         tz = timezone(timedelta(seconds=int(data.get("utc_offset_seconds", 32400))))
+        if not isinstance(hourly, dict):
+            raise TypeError("hourly must be an object")
         times = hourly["time"]
-    except (KeyError, TypeError, ValueError) as err:
-        raise JmaParseError(f"open-meteo: {err!r}") from err
-    present = {
-        var for var in HOURLY_VARS
-        if any(v is not None for v in hourly.get(var) or [])
-    }
-    def at(var: str, i: int, default: Any = None) -> Any:
-        values = hourly.get(var) or []
-        return values[i] if i < len(values) else default  # a ragged array must not raise
+        if not isinstance(times, list):
+            raise TypeError("hourly.time must be a list")
+        present: set[str] = set()
+        for var in HOURLY_VARS:
+            raw = hourly.get(var)
+            if raw is None:
+                continue
+            if not isinstance(raw, list):
+                raise TypeError(f"hourly.{var} must be a list")
+            if any(v is not None for v in raw):
+                present.add(var)
 
-    rows: list[Forecast] = []
-    for i, when in enumerate(times):
-        row: Forecast = {"datetime": datetime.fromisoformat(when).replace(tzinfo=tz).isoformat()}
-        for var, key in KEYS.items():
-            if var in present:
-                row[key] = at(var, i)
-        code = at("weather_code", i) if "weather_code" in present else None
-        day = at("is_day", i, 1) if "is_day" in present else 1
-        condition = wmo_condition(code, bool(day))
-        if condition:
-            row["condition"] = condition
-        if row.get("native_temperature") is None:
-            continue  # beyond the model's horizon
-        rows.append(row)
+        def at(var: str, i: int, default: Any = None) -> Any:
+            values = hourly.get(var) or []
+            return values[i] if i < len(values) else default  # a ragged array must not raise
+
+        rows: list[Forecast] = []
+        for i, when in enumerate(times):
+            row: Forecast = {"datetime": datetime.fromisoformat(when).replace(tzinfo=tz).isoformat()}
+            for var, key in KEYS.items():
+                if var in present:
+                    row[key] = at(var, i)
+            code = at("weather_code", i) if "weather_code" in present else None
+            day = at("is_day", i, 1) if "is_day" in present else 1
+            condition = wmo_condition(code, bool(day))
+            if condition:
+                row["condition"] = condition
+            if row.get("native_temperature") is None:
+                continue  # beyond the model's horizon
+            rows.append(row)
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise JmaParseError(f"open-meteo: {err!r}") from err
     return rows

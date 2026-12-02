@@ -3,6 +3,28 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 0.9.1 - alert polling, backfill retry, rain memory
+
+### Fixed
+
+- **Events: alert coordinators keep polling when sensors are disabled.** `event.jma_<place>_alerts` now subscribes
+  to the five alert-emitting coordinators so Home Assistant keeps polling them even when the sensor entities and
+  `feed_problem` are disabled.
+- **Options & Reconfigure: reject `Use Home Assistant's home` when Home Assistant's home is outside Japan.** Both
+  dialogs now check `in_japan` just like setup and report `home_outside_japan` in English and Japanese.
+- **Earthquake socket: retry `/v2/history` every 60 seconds, add reconnect jitter, and stop catch-up on disconnect.**
+  A failed or malformed history replay no longer stays dead for the life of the connection; reconnect back-off adds
+  uniform jitter; per-entry catch-up exits once the hub drops; and an already-alerted `eew_cancelled` still fires
+  across reconnect backfill older than 120 seconds.
+- **Rain nowcast: remember `rain_arriving` arming across restarts and reloads.** `AlertMemory` persists the
+  arming state and dry-spell timestamp so reloading mid-episode does not send a duplicate `rain_arriving` event.
+- **HTTP layer:** `304 Not Modified` refreshes stored `ETag` and `Last-Modified` headers, and dict parameters
+  canonicalize keys so key order cannot split the cache.
+- **EEW blueprint & `jma.simulate`:** handle missing `predicted_shindo` cleanly, render magnitude `0.0` as `M0.0`,
+  and prevent user `data` from overwriting `event_type` in `jma.simulate`.
+- **Parsers & docs:** wrap Open-Meteo `parse_hourly` row parsing and guard malformed `EewTracker` fields cleanly,
+  and fix stale comments about Osaka seismic areas and entry locations.
+
 ## 0.9.0 - many places, seismic areas, fewer requests
 
 ### Added

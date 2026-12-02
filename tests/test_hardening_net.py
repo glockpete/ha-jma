@@ -586,12 +586,22 @@ async def test_n6_a_new_connection_ends_the_history_still_out_from_the_last_one(
 
 # ---------------------------------------------------------------- N7: a flood of bad frames is not a flood of log lines
 
-# AttributeError in the EEW parser (a 551 with the same flaw is read as a quake without details since 551 hardening)
+# _WarnLimited when QuakeClient.handle raises on a bad frame
 _BAD_FRAME = {"code": 556, "issue": {"eventId": "f", "time": "2026/09/17 00:11:50"}, "earthquake": "x"}
+
+
+def _raise_on_eew(c: QuakeClient) -> None:
+    def broken(msg, *_a, **_k):
+        if msg is _BAD_FRAME:
+            raise AttributeError("bad earthquake")
+        raise TypeError("bad areas")
+
+    c._eew.feed = broken  # type: ignore[method-assign]
 
 
 def test_n7_five_thousand_bad_frames_give_one_warning(caplog):
     c, _ = _client()
+    _raise_on_eew(c)
     with caplog.at_level(logging.DEBUG, logger="custom_components.jma.quake_ws"):
         for _ in range(5000):
             c._safe_handle(_BAD_FRAME, NOW, backfill=False)
@@ -601,6 +611,7 @@ def test_n7_five_thousand_bad_frames_give_one_warning(caplog):
 
 def test_n7_the_next_warning_after_the_interval_counts_what_was_held_back(caplog):
     c, _ = _client()
+    _raise_on_eew(c)
     clock = {"t": 1000.0}
     c._monotonic = lambda: clock["t"]
     for _ in range(5000):
@@ -620,7 +631,8 @@ def test_n7_the_next_warning_after_the_interval_counts_what_was_held_back(caplog
 
 def test_n7_each_kind_of_bad_frame_has_its_own_warning(caplog):
     c, _ = _client()
-    odd = {"code": 556, "issue": {"eventId": "e", "time": "2026/09/17 00:11:50"}, "areas": 5}  # TypeError
+    _raise_on_eew(c)
+    odd = {"code": 556, "issue": {"eventId": "e", "time": "2026/09/17 00:11:50"}, "areas": 5}
     for _ in range(50):
         c._safe_handle(_BAD_FRAME, NOW, backfill=False)
         c._safe_handle(odd, NOW, backfill=False)

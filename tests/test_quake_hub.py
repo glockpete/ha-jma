@@ -205,7 +205,8 @@ async def test_an_outage_is_one_warning_whatever_the_number_of_entries(hass: Hom
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-    assert waits == [1, 2, 4]
+    assert len(waits) == 3
+    assert all(base <= w <= base * 1.25 for w, base in zip(waits, (1, 2, 4), strict=True))
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
         "P2P earthquake connection cannot be opened: refused; retrying"]
 

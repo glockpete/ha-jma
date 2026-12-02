@@ -147,7 +147,8 @@ async def test_a_drop_inside_a_minute_is_the_same_outage_and_a_drop_after_it_is_
         assert _records(caplog, logging.WARNING) == [REFUSED]  # no new WARNING
         assert _records(caplog, logging.INFO) == [] and qc.down_since == began  # the outage that was running
         assert _records(caplog, logging.DEBUG).count("P2P socket: closed by the server") == 1
-        assert server.waits == [1, 2]  # the back-off was not reset by a connection of 30 s
+        assert len(server.waits) == 2  # the back-off was not reset by a connection of 30 s
+        assert 1 <= server.waits[0] <= 1.25 and 2 <= server.waits[1] <= 2.5
 
         _lasts(hass, freezer)  # connection 2 has been up for more than 60 s
         await hass.async_block_till_done()
@@ -157,7 +158,8 @@ async def test_a_drop_inside_a_minute_is_the_same_outage_and_a_drop_after_it_is_
         await _yield_loop(200)  # connection 3 is up
         assert _records(caplog, logging.WARNING) == [REFUSED, LOST]  # a new outage, its own WARNING
         assert qc.down_since == dt_util.utcnow() and qc.down_since != began  # begun when connection 2 dropped
-        assert server.waits == [1, 2, 1]  # a connection that lasted starts the back-off again
+        assert len(server.waits) == 3  # a connection that lasted starts the back-off again
+        assert 1 <= server.waits[2] <= 1.25
         assert qc.connected is True and _records(caplog, logging.INFO) == [BACK]
 
 

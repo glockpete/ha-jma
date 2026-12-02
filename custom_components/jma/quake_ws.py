@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
@@ -40,7 +41,8 @@ from .parse_tsunami import TsunamiPicture, TsunamiTracker
 
 _LOGGER = logging.getLogger(__name__)
 # 552 is NOT here: /v2/history?codes=552 answers [] (live 2026-10-03); see URL_P2P_TSUNAMI.
-# While the tsunami list has never answered, ask again this often inside an open connection.
+# While the history or tsunami list has not answered, ask again this often inside an open connection.
+HISTORY_RETRY_S = 60
 TSUNAMI_RETRY_S = 60
 LASTING_S = 60  # a connection must stay open this long to end an outage and to reset the back-off
 LOG_INTERVAL_S = 300  # one WARNING per kind of bad frame in this time; the rest go to DEBUG, counted
@@ -240,21 +242,27 @@ class QuakeClient(_WarnLimited):
         await asyncio.gather(self._backfill_quakes(), self._catch_up_tsunami())
 
     async def _catch_up_tsunami(self) -> None:
+        started_connected = self.connected
         while not await self._replay_tsunami_list():
             await self._retry_sleep(TSUNAMI_RETRY_S)
-            if self.tsunami.replayed:
+            if self.tsunami.replayed or (started_connected and not self.connected):
                 return
 
 
-async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> Any | None:
-    """The quake / EEW history, or None when it cannot be had now."""
+async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> list[Any] | None:
+    """The quake / EEW history, or None when it cannot be had now or is not a list."""
     try:
-        return await api.get_json(URL_P2P_HISTORY, HISTORY_PARAMS)
+        items = await api.get_json(URL_P2P_HISTORY, HISTORY_PARAMS)
     except JmaError as err:
         _LOGGER.debug("P2P history unavailable: %s", err)
+        return None
     except Exception:  # noqa: BLE001 - a replay must never take the socket down
         warn("history", "P2P history replay failed", exc_info=True)
-    return None
+        return None
+    if not isinstance(items, list):
+        _LOGGER.debug("P2P history: not a list, ignored")
+        return None
+    return items
 
 
 async def _fetch_tsunami_list(api: JmaApi) -> list[Any] | None:
@@ -340,15 +348,34 @@ class QuakeHub(_WarnLimited):
         for client in list(self.clients):
             client._safe_handle(msg, now, backfill=False)
 
-    async def _backfill_quakes(self) -> None:
+    async def _backfill_quakes(self) -> bool:
         """Replay the quake / EEW history to every entry. It runs beside the socket loop (a task of the connection):
         live frames are handled meanwhile, and nothing in here may end that task's connection."""
         items = await _fetch_history(self._api, self._warn_limited)
         if items is None:
-            return
+            return False
         now = dt_util.now()
         for client in list(self.clients):
             client.replay_history(items, now)
+        return True
+
+    def _is_connected(self) -> bool:
+        return self.connected
+
+    async def _history_retry(self) -> None:
+        """Ask for the quake / EEW history beside the socket loop; while it has not answered on THIS
+        connection, ask again every minute."""
+        try:
+            answered = await self._backfill_quakes()
+            while not answered and self._is_connected():
+                await self._retry_sleep(HISTORY_RETRY_S)
+                if not self._is_connected():
+                    return
+                answered = await self._backfill_quakes()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a retry must never take the socket down
+            _LOGGER.warning("P2P history retry stopped", exc_info=True)
 
     async def _replay_tsunami_list(self) -> bool:
         """Ask for the tsunami list once and replay it to every entry. Only a LIST answer counts (an empty one too);
@@ -377,7 +404,7 @@ class QuakeHub(_WarnLimited):
     def _start_backfill(self) -> None:
         """The history of this connection, as a task the hub owns; one still out from the last connection ends."""
         self._stop_backfill()
-        self._backfill_task = asyncio.ensure_future(self._backfill_quakes())
+        self._backfill_task = asyncio.ensure_future(self._history_retry())
 
     def _stop_backfill(self) -> None:
         if self._backfill_task is not None:
@@ -455,7 +482,7 @@ class QuakeHub(_WarnLimited):
                 self.connected = False
                 if changed:
                     self._state_changed()
-            await self._retry_sleep(backoff)
+            await self._retry_sleep(backoff * random.uniform(1.0, 1.25))
             backoff = min(backoff * 2, 60)
 
 

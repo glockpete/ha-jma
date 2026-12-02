@@ -44,8 +44,8 @@ variables:
   event: "{{ trigger.to_state.attributes }}"
   title: "緊急地震速報 / Earthquake early warning"
   message: >
-    Expected shindo {{ event.predicted_shindo }} in {{ (event.areas or []) | join(', ') }}
-    ({{ event.hypocenter or 'epicentre unknown' }}, M{{ event.magnitude or '?' }}).
+    Expected shindo {{ event.predicted_shindo or 'unknown' }} in {{ (event.areas or []) | join(', ') }}
+    ({{ event.hypocenter or 'epicentre unknown' }}, {% if event.magnitude is not none %}M{{ event.magnitude }}{% else %}M?{% endif %}).
 conditions:
   - condition: template
     # A real event: not the state restored after a restart or a reload of the entry.

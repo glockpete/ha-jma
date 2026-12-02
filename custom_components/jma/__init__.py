@@ -124,7 +124,7 @@ async def _simulate(call: ServiceCall) -> None:
         if not targets:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="simulate_no_debug_entry")
     for target in targets:
-        payload = {**call.data["data"], "simulated": True}
+        payload = {k: v for k, v in call.data["data"].items() if k != "event_type"} | {"simulated": True}
         async_dispatcher_send(hass, signal_alert(target.entry_id), call.data["event_type"], payload)
 
 
@@ -170,7 +170,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
         hourly=HourlyCoordinator(hass, entry, api, cfg),
         amedas=AmedasCoordinator(hass, entry, api, cfg),
         warnings=WarningsCoordinator(hass, entry, api, cfg, fire),
-        nowcast=NowcastCoordinator(hass, entry, api, cfg, fire),
+        nowcast=NowcastCoordinator(hass, entry, api, cfg, fire, memory.rain, memory.save),
         quake=QuakeClient(hass, api, fire, on_quake, place, memory=memory.tsunami, save=memory.save,
                           tsunami_area=home_regions(cfg.area, cfg.class10)),
         # Optional data: no events, no pushes, not part of feed health. The typhoon, heat-alert and volcano

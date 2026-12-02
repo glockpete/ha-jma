@@ -124,8 +124,10 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
 ### Requirements
 
 - Home Assistant 2026.9.0 or newer. This is the minimum declared in `hacs.json`; older versions were not tested.
-- Your home location set in Home Assistant (**Settings > System > General**). The integration uses it for the rain
-  values, the hourly forecast, the typhoon distance and the choice of the nearest weather stations.
+- Your home location set in Home Assistant (**Settings > System > General**). The first entry uses it by default
+  (subsequent entries—or any entry when Home Assistant's home is outside Japan—can pick a place in Japan of their
+  own) for the rain values, the hourly forecast, the typhoon distance, the volcano distance, the heat index and the
+  choice of the nearest weather stations.
 - Internet access to the services in [Data sources and attribution](#data-sources-and-attribution).
 
 The integration needs no extra Python packages.
@@ -170,7 +172,7 @@ You can add more places the same way. Each municipality can be set up once.
 <img src="docs/images/setup-1-office.png" alt="Step 1: choose the forecast office" width="560">
 <img src="docs/images/setup-2-municipality.png" alt="Step 2: choose the municipality" width="560">
 <img src="docs/images/setup-3-confirm.png" alt="Step 3: confirm the municipality and the observation stations" width="560">
-<img src="docs/images/options.png" alt="The options dialog: two station ids and the test-action switch" width="560">
+<img src="docs/images/options.png" alt="The options dialog: station ids, volcano distance, location and the test-action switch" width="560">
 
 </details>
 

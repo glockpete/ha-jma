@@ -43,6 +43,8 @@ type _Key = tuple[str, str, bool]  # (url, parameters, conditional)
 
 
 def _key(url: str, params: Any, conditional: bool) -> _Key:
+    if isinstance(params, dict):
+        return url, json.dumps(params, sort_keys=True, separators=(",", ":"), default=repr), conditional
     return url, repr(params), conditional
 
 
@@ -163,6 +165,9 @@ class JmaApi:
             ) as resp:
                 if resp.status == 304 and kept is not None and self.shared is not None:
                     self.shared.not_modified += 1
+                    etag = resp.headers.get("ETag") or kept[0]
+                    modified = resp.headers.get("Last-Modified") or kept[1]
+                    self.shared.validators[key] = (etag, modified, kept[2])
                     self.shared.validators.move_to_end(key)
                     return 200, kept[2]
                 if 300 <= resp.status < 400:

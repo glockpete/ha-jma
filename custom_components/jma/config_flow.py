@@ -325,8 +325,11 @@ class JmaConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         errors: dict[str, str] = {}
         self._location = own_location(current)
+        home = (self.hass.config.latitude, self.hass.config.longitude)
         if user_input is not None:
             location, errors = read_location(user_input)
+            if not errors and location is None and not in_japan(*home):
+                errors = {"base": "home_outside_japan"}
             if not errors:
                 self._location = location
         self._stations = None
@@ -383,8 +386,11 @@ class JmaOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         data = {**self.config_entry.data, **self.config_entry.options}
         errors: dict[str, str] = {}
+        home = (self.hass.config.latitude, self.hass.config.longitude)
         if user_input is not None:
             location, errors = read_location(user_input)
+            if not errors and location is None and not in_japan(*home):
+                errors = {"base": "home_outside_japan"}
             cleaned = {key: value for key, value in user_input.items() if key not in (CONF_FOLLOW_HOME, CONF_LOCATION)}
             for key in (CONF_STATION_PRIMARY, CONF_STATION_SECONDARY):
                 # A typo used to 404 silently and quietly move every reading to the other station.
@@ -416,7 +422,7 @@ class JmaOptionsFlow(OptionsFlow):
                 own = location != own_location(self.config_entry.data)
                 return self.async_create_entry(data={**cleaned, **(location_data(location) if own else {})})
             data = {**data, **cleaned}  # the form shows what was typed again
-            if CONF_LOCATION not in errors:
+            if CONF_LOCATION not in errors and errors.get("base") != "home_outside_japan":
                 data.update(location_data(location))
         # The five-digit check is made above and NOT in the schema: Home Assistant has to turn the
         # schema into form fields, and a vol.Match cannot be turned into one (the Configure dialog
