@@ -11,7 +11,7 @@ import pytest
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.jma.api import JmaApi
 from custom_components.jma.const import DOMAIN, URL_WBGT, WBGT_ATTRIBUTION

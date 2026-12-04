@@ -21,7 +21,7 @@ from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import async_capture_events, async_fire_time_changed
+from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
 
 import custom_components.jma.sensor as sensor_module
 from custom_components.jma.const import DOMAIN, HEALTH_QUAKE_MAX_DOWN, VERSION
