@@ -3,6 +3,20 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **Home Assistant Marketplace:** `manifest.json` declares `categories` (`weather_alerts.forecasts`,
+  `weather_alerts.public_warnings`) and `connectivity` (`cloud`), so the Marketplace can file and filter the
+  integration.
+
+### Changed
+
+- **README:** the CI badges, the Open in HACS button and the install steps are marked GitHub-only with
+  `ha-marketplace:exclude` comments, so the Marketplace (Home Assistant 2026.12 and newer) leaves them out. The HACS
+  badge and install steps now reflect that the integration is in the HACS default list.
+
 ## 0.9.1 - alert polling, backfill retry, rain memory
 
 ### Fixed
