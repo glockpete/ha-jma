@@ -1,0 +1,40 @@
+name: Home Assistant beta
+
+# Runs the test suite against the newest pytest-homeassistant release, beta included. Home Assistant publishes that
+# package with every release and beta (same version number, it pins homeassistant== that version), so this job sees
+# the next Home Assistant about a week before it ships. tests.yml stays on the stable pin in requirements_test.txt.
+# The schedule picks up a new beta without a push; when no beta is open, --pre installs the newest stable release.
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest-beta:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"  # v7.1.0
+        with:
+          python-version: "3.14"
+      # The stable pins first, then the harness (and the Home Assistant it pins) replaced by the newest pre-release.
+      - name: Install the test dependencies with the Home Assistant beta
+        run: |
+          pip install -r requirements_test.txt
+          pip install --pre --upgrade pytest-homeassistant
+          pip show homeassistant pytest-homeassistant | grep -E '^(Name|Version)'
+      # The same two coverage gates as tests.yml (95 % total, 95 % per module, both set in pyproject.toml).
+      - name: Run the tests with the total coverage gate
+        run: pytest tests -q --cov --cov-report=term-missing --cov-report=json
+      - name: Per-module coverage gate
+        run: coverage-threshold
+      - name: Strict typing against the beta
+        run: mypy

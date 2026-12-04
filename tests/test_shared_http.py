@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.jma import api as api_module
 from custom_components.jma.api import FRESH_S, SHARED_KEY, JmaApi, SharedHttp, async_shared_http

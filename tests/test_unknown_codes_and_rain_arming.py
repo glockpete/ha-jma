@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.jma.parse_nowcast import RainArming, rain_series
 from custom_components.jma.parse_warnings import diff_warnings, parse_area_warnings

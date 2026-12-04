@@ -13,7 +13,7 @@ import pytest
 from homeassistant.const import Platform
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, mock_restore_cache
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events, mock_restore_cache
 
 from custom_components.jma.api import JmaApi, SharedHttp
 from custom_components.jma.const import DOMAIN, URL_P2P_HISTORY, URL_P2P_TSUNAMI

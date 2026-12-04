@@ -3,6 +3,16 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **Tests run on Home Assistant 2026.12 with its own test package.** The suite moves from
+  `pytest-homeassistant-custom-component` (no release since 25 Oct 2026, stuck on Home Assistant 2026.10.4, and unable
+  to load on 2026.12 because of the httpx2 alias) to `pytest-homeassistant`, which Home Assistant publishes with every
+  release and beta. A new daily workflow, `beta.yml`, runs the tests, both coverage gates and mypy against the newest
+  beta. Nothing changes for users.
+
 ## 0.9.1 - alert polling, backfill retry, rain memory
 
 ### Fixed

@@ -9,7 +9,7 @@ Open an issue and fill in the form. Attach the diagnostics file (Settings, Devic
 
 ## Running the tests
 
-The tests use [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component)
+The tests use [pytest-homeassistant](https://pypi.org/project/pytest-homeassistant/), Home Assistant's own test package,
 and the real files of each service saved in `tests/fixtures`, so they need no network.
 
 ```bash
@@ -20,8 +20,9 @@ pytest tests -q
 ruff check .
 ```
 
-The Home Assistant version that `pytest-homeassistant-custom-component` pulls in decides which Python you need;
-`.github/workflows/tests.yml` shows the one that is used in CI.
+`pytest-homeassistant` has the version number of the Home Assistant release it pins, and that release decides which
+Python you need; `.github/workflows/tests.yml` shows the one that is used in CI. To try the next Home Assistant, as
+`.github/workflows/beta.yml` does every day, run `pip install --pre --upgrade pytest-homeassistant` before `pytest`.
 
 ## The tsunami coast table
 

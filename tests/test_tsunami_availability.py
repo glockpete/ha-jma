@@ -5,7 +5,7 @@ so a third entry's sensor behaves like the first's: unknown until a replay or a 
 from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.jma.const import DOMAIN
 
