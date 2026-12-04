@@ -2,13 +2,15 @@
   <img src="docs/images/banner.jpg" alt="JMA Weather (Unofficial) for Home Assistant: forecasts, warnings, rain radar, typhoons and earthquakes" width="100%">
 </p>
 
+<!-- ha-marketplace:exclude-start -->
 <p align="center">
   <a href="https://github.com/glockpete/ha-jma/actions/workflows/validate.yml"><img alt="Validate" src="https://github.com/glockpete/ha-jma/actions/workflows/validate.yml/badge.svg"></a>
   <a href="https://github.com/glockpete/ha-jma/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/glockpete/ha-jma/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="https://github.com/hacs/integration"><img alt="HACS custom repository" src="https://img.shields.io/badge/HACS-Custom-orange.svg"></a>
+  <a href="https://github.com/hacs/default"><img alt="HACS default repository" src="https://img.shields.io/badge/HACS-Default-41BDF5.svg"></a>
   <img alt="Home Assistant 2026.9 or newer" src="https://img.shields.io/badge/Home%20Assistant-2026.9%2B-41BDF5.svg">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue.svg"></a>
 </p>
+<!-- ha-marketplace:exclude-end -->
 
 # JMA Weather (Unofficial)
 
@@ -23,9 +25,13 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
 > **Do not use it for evacuation or safety decisions, and do not rely on it as your only way to learn of a
 > danger.** It is a convenience for automations, not a warning system.
 
+<!-- ha-marketplace:exclude-start -->
 <p align="center">
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=glockpete&repository=ha-jma&category=integration"><img alt="Open your Home Assistant instance and open this repository in HACS" src="https://my.home-assistant.io/badges/hacs_repository.svg"></a>
-  &nbsp;
+</p>
+<!-- ha-marketplace:exclude-end -->
+
+<p align="center">
   <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=jma"><img alt="Open your Home Assistant instance and start setting up JMA Weather" src="https://my.home-assistant.io/badges/config_flow_start.svg"></a>
 </p>
 
@@ -132,10 +138,11 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
 
 The integration needs no extra Python packages.
 
+<!-- ha-marketplace:exclude-start -->
+
 ### Install with HACS
 
-1. Select the **Open in HACS** button above. Or, in HACS, open the three-dot menu, select **Custom repositories**,
-   enter `https://github.com/glockpete/ha-jma` and select the type **Integration**.
+1. Select the **Open in HACS** button above, or search for **JMA Weather** in HACS.
 2. Download **JMA Weather (Unofficial)**.
 3. Restart Home Assistant.
 4. Continue with [Set up](#set-up).
@@ -147,6 +154,8 @@ The integration needs no extra Python packages.
    `custom_components/jma` of this repository there.
 2. Restart Home Assistant.
 3. Continue with [Set up](#set-up).
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Set up
 

@@ -5,6 +5,12 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- **Home Assistant Marketplace:** `manifest.json` declares `categories` (`weather_alerts.forecasts`,
+  `weather_alerts.public_warnings`) and `connectivity` (`cloud`), so the Marketplace can file and filter the
+  integration.
+
 ### Changed
 
 - **Tests run on Home Assistant 2026.12 with its own test package.** The suite moves from
@@ -12,6 +18,14 @@ and the project uses [semantic versioning](https://semver.org/).
   to load on 2026.12 because of the httpx2 alias) to `pytest-homeassistant`, which Home Assistant publishes with every
   release and beta. A new daily workflow, `beta.yml`, runs the tests, both coverage gates and mypy against the newest
   beta. Nothing changes for users.
+- **README:** the CI badges, the Open in HACS button and the install steps are marked GitHub-only with
+  `ha-marketplace:exclude` comments, so the Marketplace (Home Assistant 2026.12 and newer) leaves them out. The HACS
+  badge and install steps now reflect that the integration is in the HACS default list.
+
+### Removed
+
+- **Brand images:** `brand/dark_icon.png` and `brand/dark_icon@2x.png` were byte-for-byte copies of the icon. Home
+  Assistant falls back to `icon.png` when they are missing, and hassfest warns about the duplicate.
 
 ## 0.9.1 - alert polling, backfill retry, rain memory
 

@@ -61,6 +61,26 @@ def test_manifest():
         assert manifest[key], key
 
 
+
+def test_manifest_has_marketplace_categories_and_connectivity():
+    # The Home Assistant Marketplace filters on these (contributors.home-assistant.io/core/integrations/categories/ and
+    # /connectivity/); the values are the ones core weather services with forecasts and warnings use.
+    manifest = _load(COMPONENT / "manifest.json")
+    assert manifest["categories"] == ["weather_alerts.forecasts", "weather_alerts.public_warnings"]
+    assert manifest["connectivity"] == ["cloud"]
+
+
+def test_readme_marketplace_exclusions_are_paired():
+    # The Marketplace (Home Assistant 2026.12+) leaves out what sits between these markers; an unclosed start would
+    # hide the rest of the README there.
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    starts = re.findall(r"<!--\s*ha-marketplace:exclude-start\s*-->", text)
+    ends = re.findall(r"<!--\s*ha-marketplace:exclude-end\s*-->", text)
+    assert starts and len(starts) == len(ends)
+    order = re.findall(r"ha-marketplace:exclude-(start|end)", text)
+    assert order == ["start", "end"] * len(starts)
+    assert "## Set up" not in "".join(re.findall(r"exclude-start.*?exclude-end", text, flags=re.S))
+
 def test_manifest_links_have_the_shape_of_a_github_address():
     manifest = _load(COMPONENT / "manifest.json")
     name = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"

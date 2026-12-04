@@ -1,7 +1,8 @@
 """Brand images: HA 2026.3+ serves custom_components/<domain>/brand/*.png before the brands CDN.
 
-The file names are the eight in homeassistant/components/brands/const.py ALLOWED_IMAGES; anything else
-is never requested. Sizes follow home-assistant/brands: icons square 256 / @2x 512, logos landscape with
+The file names are from homeassistant/components/brands/const.py ALLOWED_IMAGES; anything else is never
+requested. There is no dark_icon: the icon art is theme-neutral, Home Assistant falls back to icon.png, and hassfest
+warns about a dark_icon identical to the icon. Sizes follow home-assistant/brands: icons square 256 / @2x 512, logos landscape with
 the short side 128 / @2x 256, both trimmed and on a transparent background. The PNG files are committed as they are.
 """
 
@@ -11,7 +12,7 @@ import pytest
 from PIL import Image
 
 BRAND = Path(__file__).resolve().parents[1] / "custom_components" / "jma" / "brand"
-ICONS = {"icon.png": 256, "icon@2x.png": 512, "dark_icon.png": 256, "dark_icon@2x.png": 512}
+ICONS = {"icon.png": 256, "icon@2x.png": 512}
 LOGOS = {"logo.png": 128, "logo@2x.png": 256, "dark_logo.png": 128, "dark_logo@2x.png": 256}
 
 
@@ -37,9 +38,8 @@ def test_nothing_is_cut_off_at_the_edge(name):
 
 
 def test_dark_logo_is_really_different():
-    # the wordmark text is recoloured for dark themes; the icon art is theme-neutral, so dark_icon is a copy
+    # the wordmark text is recoloured for dark themes (the icon art is theme-neutral, so it has no dark copy)
     assert (BRAND / "logo.png").read_bytes() != (BRAND / "dark_logo.png").read_bytes()
-    assert (BRAND / "icon.png").read_bytes() == (BRAND / "dark_icon.png").read_bytes()
 
 
 @pytest.mark.parametrize(("name", "size"), ICONS.items())
