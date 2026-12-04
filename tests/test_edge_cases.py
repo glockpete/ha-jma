@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.jma.const import HEALTH_FORECAST_MAX_AGE, URL_NOWC_TIMES
 from custom_components.jma.parse_amedas import extreme_time, merge_observations, parse_point

@@ -10,3 +10,5 @@ htmlcov/
 *.egg-info/
 .idea/
 .vscode/
+# Home Assistant writes its default blueprints here during the tests (pytest-homeassistant config dir)
+tests/testing_config/

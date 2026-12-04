@@ -15,7 +15,7 @@ from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.jma.config_flow import location_data, read_location
 from custom_components.jma.const import DOMAIN, LAYERS_ZOOM, NOWCAST_ZOOM, URL_AMEDAS_TABLE, URL_OPEN_METEO

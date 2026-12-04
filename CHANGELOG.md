@@ -13,6 +13,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **Tests run on Home Assistant 2026.12 with its own test package.** The suite moves from
+  `pytest-homeassistant-custom-component` (no release since 25 Oct 2026, stuck on Home Assistant 2026.10.4, and unable
+  to load on 2026.12 because of the httpx2 alias) to `pytest-homeassistant`, which Home Assistant publishes with every
+  release and beta. A new daily workflow, `beta.yml`, runs the tests, both coverage gates and mypy against the newest
+  beta. Nothing changes for users.
 - **README:** the CI badges, the Open in HACS button and the install steps are marked GitHub-only with
   `ha-marketplace:exclude` comments, so the Marketplace (Home Assistant 2026.12 and newer) leaves them out. The HACS
   badge and install steps now reflect that the integration is in the HACS default list.

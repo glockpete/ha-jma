@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.jma.const import DOMAIN, JMA_ATTRIBUTION, URL_AMEDAS_TABLE, URL_AREA, URL_WARNINGS
 from custom_components.jma.memory import AlertMemory, empty_memory
