@@ -17,6 +17,11 @@ and the project uses [semantic versioning](https://semver.org/).
   `ha-marketplace:exclude` comments, so the Marketplace (Home Assistant 2026.12 and newer) leaves them out. The HACS
   badge and install steps now reflect that the integration is in the HACS default list.
 
+### Removed
+
+- **Brand images:** `brand/dark_icon.png` and `brand/dark_icon@2x.png` were byte-for-byte copies of the icon. Home
+  Assistant falls back to `icon.png` when they are missing, and hassfest warns about the duplicate.
+
 ## 0.9.1 - alert polling, backfill retry, rain memory
 
 ### Fixed
