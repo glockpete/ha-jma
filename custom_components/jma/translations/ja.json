@@ -151,52 +151,116 @@
         "name": "データ取得の問題"
       },
       "warning_rain": {
-        "name": "大雨の警報・注意報"
+        "name": "大雨の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_landslide": {
-        "name": "土砂災害の警報・注意報"
+        "name": "土砂災害の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_tide": {
-        "name": "高潮の警報・注意報"
+        "name": "高潮の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_wind": {
-        "name": "暴風・強風の警報・注意報"
+        "name": "暴風・強風の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_wind_snow": {
-        "name": "暴風雪・風雪の警報・注意報"
+        "name": "暴風雪・風雪の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_snow": {
-        "name": "大雪の警報・注意報"
+        "name": "大雪の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_wave": {
-        "name": "波浪の警報・注意報"
+        "name": "波浪の警報・注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_thunder": {
-        "name": "雷の警報・注意報"
+        "name": "雷注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_snow_melting": {
-        "name": "融雪の警報・注意報"
+        "name": "融雪注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_fog": {
-        "name": "濃霧の警報・注意報"
+        "name": "濃霧注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_dry": {
-        "name": "乾燥の警報・注意報"
+        "name": "乾燥注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_avalanche": {
-        "name": "なだれの警報・注意報"
+        "name": "なだれ注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_cold": {
-        "name": "低温の警報・注意報"
+        "name": "低温注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_frost": {
-        "name": "霜の警報・注意報"
+        "name": "霜注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_ice_accretion": {
-        "name": "着氷の警報・注意報"
+        "name": "着氷注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       },
       "warning_snow_accretion": {
-        "name": "着雪の警報・注意報"
+        "name": "着雪注意報",
+        "state": {
+          "on": "発表中",
+          "off": "なし"
+        }
       }
     },
     "event": {

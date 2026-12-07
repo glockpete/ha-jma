@@ -204,8 +204,9 @@ class PhenomenonWarning(JmaEntity, CoordinatorEntity[WarningsCoordinator], Binar
     """On while a warning or advisory of one phenomenon (大雨, 暴風, 雷 ...) is in force for the area, at any level from
     advisory (2) up. Unknown when the warnings file does not hold the area: off would say "nothing in force"."""
 
+    # No device class: SAFETY would show "Safe" when nothing is in force, which a warnings feed cannot promise, and
+    # "Unsafe" for a frost advisory. The states are translated instead (In force / None, 発表中 / なし).
     _attr_attribution = JMA_ATTRIBUTION
-    _attr_device_class = BinarySensorDeviceClass.SAFETY  # on = unsafe
 
     def __init__(self, entry: JmaConfigEntry, phenomenon: str) -> None:
         JmaEntity.__init__(self, entry, f"warning_{phenomenon}")
@@ -227,9 +228,13 @@ class PhenomenonWarning(JmaEntity, CoordinatorEntity[WarningsCoordinator], Binar
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        d = self.coordinator.data
+        if d is not None and d.area.area_missing:
+            # Nothing is known for the area: level 0 would read as "nothing in force", as the state avoids.
+            return {"level": None, "name_ja": None, "name_en": None, "status": None, "codes": [],
+                    "area_missing": True}
         in_force = self._in_force()
-        # The warnings list is sorted highest level first: the first of this phenomenon is the one that counts.
-        top = in_force[0] if in_force else None
+        top = max(in_force, key=lambda w: w.level) if in_force else None
         return {
             "level": top.level if top else 0,
             "name_ja": top.name_ja if top else None,

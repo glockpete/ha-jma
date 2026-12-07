@@ -7,10 +7,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Added
 
-- **One binary sensor per warning phenomenon:** `binary_sensor.jma_<place>_<phenomenon>_warnings` (16, for example
-  `heavy_rain_warnings`) is on while any warning or advisory of that phenomenon is in force for the municipality, with
-  the highest level, its names, status and codes in the attributes. Automations no longer need a template over the
-  warning-level sensor's `warnings` list. The eight advisory-only phenomena other than thunderstorm start disabled.
+- **One binary sensor per warning phenomenon:** 16 in all, for example `binary_sensor.jma_<place>_heavy_rain_alert` and
+  `binary_sensor.jma_<place>_thunderstorm_advisory`. Each is on while a warning or advisory of that phenomenon is in
+  force for the municipality. The highest level, its names, its status and its codes are in the attributes, so
+  automations no longer need a template over the warning-level sensor's `warnings` list. Eight advisory-only
+  phenomena start disabled; thunderstorm is the exception.
 - **Home Assistant Marketplace:** `manifest.json` declares `categories` (`weather_alerts.forecasts`,
   `weather_alerts.public_warnings`) and `connectivity` (`cloud`), so the Marketplace can file and filter the
   integration.

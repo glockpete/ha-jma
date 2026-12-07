@@ -115,7 +115,7 @@
         "default": "mdi:snowflake-variant"
       },
       "warning_snow_accretion": {
-        "default": "mdi:home-snow"
+        "default": "mdi:transmission-tower"
       }
     }
   },

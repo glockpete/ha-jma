@@ -151,52 +151,116 @@
         "name": "Feed problem"
       },
       "warning_rain": {
-        "name": "Heavy rain warnings"
+        "name": "Heavy rain alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_landslide": {
-        "name": "Landslide warnings"
+        "name": "Landslide alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_tide": {
-        "name": "Storm surge warnings"
+        "name": "Storm surge alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_wind": {
-        "name": "Wind warnings"
+        "name": "Wind alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_wind_snow": {
-        "name": "Snowstorm warnings"
+        "name": "Snowstorm alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_snow": {
-        "name": "Heavy snow warnings"
+        "name": "Heavy snow alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_wave": {
-        "name": "High waves warnings"
+        "name": "High wave alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_thunder": {
-        "name": "Thunderstorm warnings"
+        "name": "Thunderstorm advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_snow_melting": {
-        "name": "Snowmelt warnings"
+        "name": "Snowmelt advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_fog": {
-        "name": "Dense fog warnings"
+        "name": "Dense fog advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_dry": {
-        "name": "Dry air warnings"
+        "name": "Dry air advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_avalanche": {
-        "name": "Avalanche warnings"
+        "name": "Avalanche advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_cold": {
-        "name": "Low temperature warnings"
+        "name": "Low temperature advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_frost": {
-        "name": "Frost warnings"
+        "name": "Frost advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_ice_accretion": {
-        "name": "Icing warnings"
+        "name": "Icing advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       },
       "warning_snow_accretion": {
-        "name": "Snow accretion warnings"
+        "name": "Snow accretion advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       }
     },
     "event": {
