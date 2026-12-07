@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.icon import async_get_icons
 
-from custom_components.jma.const import DOMAIN
+from custom_components.jma.const import DOMAIN, PHENOMENA
 
 from .conftest import AREA, mock_jma, setup
 
@@ -34,7 +34,10 @@ ICON = re.compile(r"^mdi:[a-z0-9-]+$")
 def _keys(platform: str) -> set[str]:
     """translation_key of every entity class, parsed the way test_version_and_readme.py parses the sensors."""
     code = (COMPONENT / f"{platform}.py").read_text(encoding="utf-8")
-    return set(re.findall(r'super\(\).__init__\(entry, "([a-z_0-9]+)"', code))
+    keys = set(re.findall(r'super\(\).__init__\(entry, "([a-z_0-9]+)"', code))
+    if platform == "binary_sensor":  # one per warning phenomenon, keyed f"warning_{phenomenon}"
+        keys |= {f"warning_{p}" for p in PHENOMENA}
+    return keys
 
 
 def _strings(node: Any) -> list[str]:

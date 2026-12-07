@@ -149,6 +149,54 @@
     "binary_sensor": {
       "feed_problem": {
         "name": "データ取得の問題"
+      },
+      "warning_rain": {
+        "name": "大雨の警報・注意報"
+      },
+      "warning_landslide": {
+        "name": "土砂災害の警報・注意報"
+      },
+      "warning_tide": {
+        "name": "高潮の警報・注意報"
+      },
+      "warning_wind": {
+        "name": "暴風・強風の警報・注意報"
+      },
+      "warning_wind_snow": {
+        "name": "暴風雪・風雪の警報・注意報"
+      },
+      "warning_snow": {
+        "name": "大雪の警報・注意報"
+      },
+      "warning_wave": {
+        "name": "波浪の警報・注意報"
+      },
+      "warning_thunder": {
+        "name": "雷の警報・注意報"
+      },
+      "warning_snow_melting": {
+        "name": "融雪の警報・注意報"
+      },
+      "warning_fog": {
+        "name": "濃霧の警報・注意報"
+      },
+      "warning_dry": {
+        "name": "乾燥の警報・注意報"
+      },
+      "warning_avalanche": {
+        "name": "なだれの警報・注意報"
+      },
+      "warning_cold": {
+        "name": "低温の警報・注意報"
+      },
+      "warning_frost": {
+        "name": "霜の警報・注意報"
+      },
+      "warning_ice_accretion": {
+        "name": "着氷の警報・注意報"
+      },
+      "warning_snow_accretion": {
+        "name": "着雪の警報・注意報"
       }
     },
     "event": {

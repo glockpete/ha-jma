@@ -484,6 +484,7 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 |---|---|
 | `weather.jma_<place>` | Current conditions from the two AMeDAS stations and the rain nowcast. A daily forecast from JMA's forecast file, with JMA's weekly file for the later days. An hourly forecast from Open-Meteo (JMA's MSM model). |
 | `sensor.jma_<place>_warning_level` | The highest warning level in force for the municipality: 0 when nothing is in force, otherwise 2 to 5. The warnings themselves are in the attributes. The state is `unknown` when JMA's warnings file has no row for the municipality (the attribute `area_missing` is then `true`), because 0 would read as "nothing in force". |
+| `binary_sensor.jma_<place>_<phenomenon>_warnings` | One per phenomenon (16): heavy rain, landslide, storm surge, wind, snowstorm, heavy snow, high waves, thunderstorm, and the advisory-only snowmelt, dense fog, dry air, avalanche, low temperature, frost, icing and snow accretion. On while any warning or advisory of that phenomenon is in force for the municipality, advisories included. The attributes give the highest `level` in force (0, or 2 to 5), its `name_ja`, `name_en` and `status`, and every `codes` in force. `unknown` when the warnings file has no row for the municipality. The eight advisory-only ones, thunderstorm excepted, are disabled by default. The entity id follows Home Assistant's language: in English, `binary_sensor.jma_<place>_heavy_rain_warnings`. |
 | `sensor.jma_<place>_warning_outlook` | The highest warning level that JMA's 3-hourly risk outlook expects for the municipality. |
 | `sensor.jma_<place>_overview` | JMA's text overview of the weather for the office, in Japanese. |
 | `sensor.jma_<place>_japan` | The nationwide city forecast (22 offices) for today and tomorrow. Disabled by default (see [Disabled and diagnostic entities](#disabled-and-diagnostic-entities)). |
@@ -577,6 +578,9 @@ alerts event entity stays available, because some of its events come from the po
 - **`sensor.jma_<place>_radar_frames` and `sensor.jma_<place>_japan` are disabled by default.** The first holds
   frame lists for map cards. The second holds 22 cities in one attribute. A place you add is created without them.
   A place you added before keeps them as they were.
+- **The warning binary sensors of the phenomena that never go beyond an advisory are disabled by default:** snowmelt,
+  dense fog, dry air, avalanche, low temperature, frost, icing and snow accretion. Thunderstorm is advisory-only too
+  but starts enabled.
 
 To enable one of them:
 

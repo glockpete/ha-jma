@@ -149,6 +149,54 @@
     "binary_sensor": {
       "feed_problem": {
         "name": "Feed problem"
+      },
+      "warning_rain": {
+        "name": "Heavy rain warnings"
+      },
+      "warning_landslide": {
+        "name": "Landslide warnings"
+      },
+      "warning_tide": {
+        "name": "Storm surge warnings"
+      },
+      "warning_wind": {
+        "name": "Wind warnings"
+      },
+      "warning_wind_snow": {
+        "name": "Snowstorm warnings"
+      },
+      "warning_snow": {
+        "name": "Heavy snow warnings"
+      },
+      "warning_wave": {
+        "name": "High waves warnings"
+      },
+      "warning_thunder": {
+        "name": "Thunderstorm warnings"
+      },
+      "warning_snow_melting": {
+        "name": "Snowmelt warnings"
+      },
+      "warning_fog": {
+        "name": "Dense fog warnings"
+      },
+      "warning_dry": {
+        "name": "Dry air warnings"
+      },
+      "warning_avalanche": {
+        "name": "Avalanche warnings"
+      },
+      "warning_cold": {
+        "name": "Low temperature warnings"
+      },
+      "warning_frost": {
+        "name": "Frost warnings"
+      },
+      "warning_ice_accretion": {
+        "name": "Icing warnings"
+      },
+      "warning_snow_accretion": {
+        "name": "Snow accretion warnings"
       }
     },
     "event": {
