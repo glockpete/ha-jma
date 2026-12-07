@@ -1,97 +1,127 @@
-# Design: JMA's gridded forecast (天気分布予報) as an hourly-forecast source
+# Design: JMA's own 3-hourly forecast as an hourly-forecast source
 
-Status: **proposal, no code yet**. Written 8 Dec 2026 (JST). Tracking: weekly scan of 6 Dec 2026, item (b)5.
+Status: **proposal, no code yet**. Written 8 Dec 2026 (JST), revised the same day after a hostile review. Tracking:
+weekly scan of 6 Dec 2026, item (b)5 ("JMA's 5 km gridded forecast").
 
 ## Why
 
 The weather entity's hourly forecast comes from Open-Meteo's JMA endpoint (`api.open-meteo.com/v1/jma`, model
-`jma_msm`). That makes a free third-party API, with its own terms and outages, the only source for one of the
-integration's main features. JMA publishes its own gridded forecast (天気分布予報, "wdist") as map tiles and GeoJSON,
-the same family of files the integration already reads for the nowcast, キキクル and the rain outlook.
-tsukumot/ha_jma_pinpoint_weather (MIT, v0.5.0 pushed 4 Dec 2026) reads it for its hourly forecast.
+`jma_msm`). That makes one free third-party API, with its own terms and outages, the only source for a main feature.
+JMA publishes its own 3-hourly forecast, in two forms, from the same server the integration already reads.
 
-## What JMA publishes (checked 8 Dec 2026, about 05:00 JST)
+## What JMA publishes
 
-Read through a fetch tool that summarises pages, not byte for byte. JMA refuses direct requests from this sandbox
-(HTTP 403 at the proxy), so no sample file could be saved as a test fixture. Everything below needs checking against
-saved files before code relies on it.
+All checked on 8 Dec 2026 at about 05:00 JST, through a fetch tool that summarises pages, not byte for byte. JMA
+refuses direct requests from the sandbox this was written in (HTTP 403 at the proxy), so no sample could be saved as a
+test fixture. **Step 0 below saves real files before any code relies on this.**
 
-- **Frame list** `https://www.jma.go.jp/bosai/jmatile/data/wdist/targetTimes.json`: 11 rows, one `basetime`
-  (`20261207080000`, that is 17:00 JST), `member` always `none`, `validtime` every 3 hours from +1 h to +31 h
-  (09 UTC on 7 Dec to 15 UTC on 8 Dec).
-- **Elements per row:** `wm` (weather), `r3` (3-hour precipitation), `s3` (3-hour snowfall), `temp` and `temp_point`
-  (temperature), each with a `*_nd` no-data mask. Two rows also carry `max_temp`/`max_temp_point` or
-  `min_temp`/`min_temp_point`. The first row carries temperature only.
-- **Tiles** `…/wdist/{basetime}/none/{validtime}/surf/{element}/{z}/{x}/{y}.png`. tsukumot reads z8.
-- **Temperature points** `…/surf/temp_point/data.geojson`: a FeatureCollection of `Point`s on a regular grid of about
-  0.0625° longitude × 0.05° latitude (about 5 km), with large gaps (sea). `properties.value` is a string of whole
-  degrees, for example `"-3"`. The file is large: the fetch tool read 100,000 of 120,000 characters, and more than
-  900 features, for the northern edge alone. The full size is **unknown**.
-- **Not checked:** how many runs a day there are (17:00 JST is the only one seen); the size of a temp_point file; the
-  palettes of `wm`, `r3` and `s3`. tsukumot's palettes are a starting point. Its rain-radar yellow is 5 off the live
-  colour, so they are not exact.
+### A. 地域時系列予報 (area time series), `…/bosai/jmatile/data/wdist/VPFD/{class10}.json`
+
+One small JSON per forecast area. The config entry already stores `class10`. Checked for 130010 (Tokyo):
+- `reportDateTime` `2026-12-08T05:00:00+09:00`.
+- `areaTimeSeries`: 14 three-hourly periods (`timeDefines` with `dateTime` and `duration`, from 06:00 today to
+  21:00 tomorrow). Each period has a `weather` text such as `くもり` or `晴れ`, and a `wind` value
+  (`{"direction":"北","speed":2,"range":"3 5"}`).
+- `pointTimeSeries`: one station (東京) with 15 `temperature` values at those times, plus `maxTemperature` and
+  `minTemperature`.
+
+This needs no palette and no tile, and it includes wind. But the weather and wind are for the whole area, and the
+temperature is for the area's main station, not the home.
+
+### B. 天気分布予報 (gridded forecast), `…/bosai/jmatile/data/wdist/`
+
+- `targetTimes.json` had 11 rows from one run (basetime 17:00 JST), validtimes every 3 h from +1 h. The elements
+  are `wm` (weather), `r3` (3-h precipitation), `s3` (3-h snowfall), `temp` and `temp_point`, each with a `*_nd`
+  mask, plus `max_temp*`/`min_temp*` on two rows. The first row carries only temperature.
+- JMA runs it at 05, 11 and 17 JST, each time up to midnight tomorrow: 43, 37 or 31 h ahead (JMA weatherdataguide
+  2-1-c; bunpu.html). That means 11 to 15 rows at any time.
+- Grid: 0.0625° × 0.05° (about 5 km), 432 × 444 points (JMA 520.pdf).
+- `temp_point/data.geojson` holds points on that grid, with gaps over the sea, and `properties.value` is whole degrees
+  as a string. The file is large: more than 100,000 characters, and its full size is **unknown**.
+- **Timing:** `wm`, `r3` and `s3` at validtime V cover the 3 hours *ending* at V, while `temp` is the value *at* V.
+  The +1 h row has temperature only, and tsukumot pairs temp(T) with wm(T+3 h).
+- **Legends:** `wm` colours are in JMA's colour guide (HPColorGuide_202007.pdf p.2), and tsukumot's values match
+  them. `r3` classes are 1–4, 5–9, 10–14, 15–19 and 20+ mm. `s3` classes are 1–2, 3–5 and 6+ cm (bunpu.html).
+  tsukumot's r3 values (1, 3, 5, 7, 10) are not these. The `temp` tile has 5 °C bands only, which is too coarse to use.
 
 ## What it can and cannot replace
 
-| Hourly field (Open-Meteo today) | wdist | Note |
+| Hourly field (Open-Meteo today) | JMA | Note |
 |---|---|---|
-| condition | `wm` tile: sunny, cloudy, rain, sleet, snow | Five classes. No partly-cloudy, no thunder, no night: day/night would come from the sun, as now |
-| temperature | `temp_point` GeoJSON, nearest grid point | Whole degrees. Or the `temp` tile, which only gives bands |
-| precipitation | `r3` tile, band per 3 hours | A band, not an amount: the upper bound, as the nowcast sensors do |
-| snowfall | `s3` tile | Open-Meteo's MSM gives none today, so this would be new |
-| wind, humidity, cloud cover, dew point, apparent temperature | none | Stay with Open-Meteo, or are left out |
-| step / horizon | 3 hours / about 30 hours | Open-Meteo: 1 hour / 3 days |
+| condition | A: area text; B: `wm` at home (晴れ, くもり, 雨, 雨または雪, 雪) | Neither has partly cloudy or thunder. Day/night must be computed per row from the sun: Open-Meteo's `is_day` goes |
+| temperature | A: area station; B: `temp_point` at home | B is the point at the home |
+| precipitation | B: `r3` class at home | Per 3 h as a class: the upper bound, as the nowcast sensors do |
+| wind | A: area direction and speed class | — |
+| humidity, cloud cover, dew point, apparent temperature | none | Lost in a JMA-only mode. The weather entity's current apparent temperature also comes from the hourly rows today |
+| snowfall | B: `s3` | Home Assistant's `Forecast` has no snowfall key, so it could only go in an attribute |
+| step / horizon | 3 h / 19–43 h | Open-Meteo: 1 h / 3 days |
 
-**INFERENCE:** wdist cannot replace Open-Meteo outright. It is 3-hourly, about 30 hours ahead, and has no wind or
-humidity. It can (a) keep the hourly forecast alive when Open-Meteo fails, and (b) give a JMA-only option for users
-who want no third-party API.
+**INFERENCE:** JMA cannot replace Open-Meteo outright: the steps are 3-hourly, the horizon is shorter, and some fields
+are missing. It can (a) keep the hourly forecast alive when Open-Meteo fails, and (b) give a JMA-only option.
 
 ## Proposal
 
-1. **`parse_wdist.py`** (no HA imports, like the other parsers):
-   - `wdist_frames(targetTimes)` lists, per validtime, the newest basetime and its elements.
-   - `wm_at`, `r3_at`, `s3_at` read the 3×3 block at the place, through `tile_block`. Unknown colours make the value
-     None, never a default (the rule the storm sensors use, ha-jma #21).
-   - `temp_at(geojson, lat, lon)` finds the nearest grid point. Because the grid is regular, compute the point's
-     index directly rather than search every feature, and cache the index per entry. If the nearest point is more
-     than one cell away (sea, a gap), give None.
-2. **`GriddedForecastCoordinator`**: polls `targetTimes.json` every 30 minutes, and fetches tiles and temp_point only
-   when the basetime changes. Each frame keeps its own last good value, as the map layers do (`LastGood`). Shared
-   files go through the integration's existing 30-second sharing, so several entries fetch a file once.
-3. **Weather entity**, with an option **Hourly forecast source** that takes three values:
-   - `open_meteo`: today's behaviour, and the default.
-   - `auto`: Open-Meteo, and the JMA rows when Open-Meteo has failed for longer than `HEALTH_HOURLY_MAX_AGE`.
-   - `jma`: JMA rows only, every 3 hours, for about 30 hours, with no Open-Meteo request at all.
+**Phase 1: file A only.** It is small, has no palette, includes wind, and the entry already knows the area code.
+- `parse_vpfd.py` (no HA imports): rows of {start, end, condition, wind, temperature}.
+- A text-to-condition table built from JMA's telop wording. The integration already maps telop codes in
+  `telops.py`, so compare against that.
+- Coordinator: polls every 30 minutes, keeps the last good value, and asks again on every poll. A failure never
+  waits for the next run.
 
-   Attribution follows the source in use.
-4. **Feed health**: in `jma` mode, a `gridded` feed replaces `hourly`.
-5. **Diagnostics**: the basetime and the frames read. The grid point's coordinates are redacted like the entry's
-   own location (`diagnostics.py` TO_REDACT).
+**Phase 2: file B at the home**, only if Phase 1 is wanted and the temp_point size is acceptable.
+- `wm` and `r3` tiles at z8 and the place's `temp_point`.
+- Rows are stamped at the period start (V − 3 h). A row is kept while its period has not ended.
+- An unknown colour gives None, never a default. That is the storm-sensor rule of ha-jma #21, not yet on main.
+- The weather class for the 3×3 block: the most severe class wins (雪 > 雨または雪 > 雨 > くもり > 晴れ).
+- Decoded frames are cached per frame, retried on every poll, and expire by validtime.
+- The GeoJSON is fetched with `get_bytes` and parsed in the executor. One cache per Home Assistant instance, not per
+  entry: the 30-second sharing in `api.py` rarely hits here, and its 8 MiB store and the 8 MiB body limit can't
+  hold several multi-MB files.
+
+**Option: Hourly forecast source**, with three values:
+- `open_meteo` (the default): no change.
+- `auto`: switches whole lists, never mixing rows from both sources, to JMA when Open-Meteo has no usable data
+  (`not last_update_success or not data`). It does not use `HEALTH_HOURLY_MAX_AGE`: that counts from the first try,
+  so a restart during an outage would leave 3 hours with no forecast. In `auto`, JMA is polled all the time, so the
+  fallback is ready.
+- `jma`: no Open-Meteo request at all.
+
+**Feed health:** a `jma_hourly` feed, whose allowed age covers the 12-hour gap from the 17:00 run to the 05:00 run.
+
+**Diagnostics:** the report time and the rows read. Nothing about the place is added: `TO_REDACT` matches by key
+and only redacts the entry's own coordinates.
 
 ## Costs and risks
 
-- **Requests:** about 30 tiles per run (10 frames × 3 elements, z8, one tile each), plus 11 temp_point files. The
-  GeoJSON is the open question. If each file is a few MB, 11 a run is too much: read only the frames the forecast
-  shows, or use the `temp` tile bands instead. **Measure this first.**
-- **Palettes:** unverified, as above. They are what makes the conditions right or wrong.
-- **3-hourly rows in an "hourly" forecast:** Home Assistant doesn't enforce the spacing, but some cards draw one
-  column per row. The JMA rows would come only in `auto`/`jma` mode, and the README would say so.
-- **Weekly-file mismatch:** the daily forecast stays on JMA's forecast file. Nothing changes there.
+- **Phase 1:** one small JSON per entry every 30 minutes, nearly always a 304 once conditional requests apply.
+- **Phase 2, per entry and day:** about 108 tiles and 39 temp_point files. The GeoJSON size decides whether Phase 2
+  is viable. **Measure it in step 0.**
+- **3-hourly rows in an "hourly" forecast.** Home Assistant doesn't enforce the spacing, but some cards draw one
+  column per row. The current-hour filter in `async_forecast_hourly` must keep a period that started up to 3 h ago.
+- **Units:** rain becomes mm per 3 h (a class), not mm per hour. The README and the attribute must say so.
 
-## Plan and effort
+## Plan and effort (INFERENCE)
 
-| Step | Effort (INFERENCE) |
+| Step | Effort |
 |---|---|
-| 0. Save fixtures from a machine that reaches JMA: targetTimes, one frame of `wm`/`r3`/`s3` at z8 for two places (Tokyo, Sapporo, in snow), a temp_point file; measure the sizes; take the palettes from JMA's own map legend | 1 h, needs a JMA-reachable shell |
-| 1. `parse_wdist.py` + parser tests | 0.5 day |
-| 2. Coordinator, health, diagnostics + tests | 1 day |
-| 3. Option and weather-entity merge (`auto` first, then `jma`) + translations + README | 1 day |
-| 4. Hostile review, a week of `auto` on the live system, then release | — |
+| 0. Save fixtures from a machine that reaches JMA: VPFD for two areas (Tokyo; Sapporo in snow), targetTimes, a wm/r3/s3 frame at z8, one temp_point file; measure its size | 1 h, needs a JMA-reachable shell |
+| 1. Phase 1 parser, coordinator, health, option (`auto` and `jma`), translations, README, tests | 2–3 days |
+| 2. Phase 2 (grid at the home) | 2 days |
+| 3. Hostile review; force an Open-Meteo failure on the live system to test `auto` (a quiet week tests nothing) | — |
 
 ## Decisions for Gchan
 
-1. Default stays `open_meteo`, with `auto` and `jma` as opt-in? (Recommended: yes. Make `auto` the default after a
-   month without trouble.)
-2. In `jma` mode, should wind and humidity be left out, or still taken from Open-Meteo? (Recommended: left out. The
-   point of the mode is no third-party API.)
-3. Step 0 needs a shell that can reach jma.go.jp, which this sandbox can't. Your PC, or the Unraid server, is enough.
+1. Start with Phase 1, the area file, and decide on Phase 2 after step 0? (Recommended: yes.)
+2. Keep `open_meteo` as the default, with `auto` and `jma` as opt-in? (Recommended: yes. Consider `auto` as the default
+   after a month.)
+3. In `jma` mode, leave out humidity, cloud cover and dew point rather than fetch them from Open-Meteo? (Recommended:
+   leave them out. The point of the mode is no third-party API.)
+4. Step 0 needs a shell that can reach jma.go.jp. Your PC or the Unraid server would do.
+
+## Sources (read 8 Dec 2026)
+
+- JMA files: `bosai/jmatile/data/wdist/targetTimes.json`, `…/wdist/VPFD/130010.json`, a `temp_point/data.geojson`.
+- JMA: 天気分布予報 (jma.go.jp/jma/kishou/know/kurashi/bunpu.html); weather data guide appendix 2-1-c
+  (data.jma.go.jp/developer/weatherdataguide/appendix/2-1-c.html); 520.pdf (data.jma.go.jp/suishin/jyouhou/pdf/520.pdf);
+  colour guide (jma.go.jp/jma/kishou/info/colorguide/HPColorGuide_202007.pdf).
+- tsukumot/ha_jma_pinpoint_weather (MIT, manifest 0.6.0, cloned 7 Dec 2026), `forecast.py`.
