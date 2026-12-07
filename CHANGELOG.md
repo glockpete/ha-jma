@@ -13,6 +13,10 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **Quieter log when JMA cannot be reached:** on Home Assistant 2026.12 and newer, a poll that fails because JMA (or
+  Open-Meteo, or the Ministry of the Environment) cannot be reached raises `UpdateFailedUnreachable`, which Home
+  Assistant logs at INFO instead of ERROR. A file that arrives but cannot be read is still an ERROR. Home Assistant
+  2026.9 to 2026.11 behave as before.
 - **Tests run on Home Assistant 2026.12 with its own test package.** The suite moves from
   `pytest-homeassistant-custom-component` (no release since 25 Oct 2026, stuck on Home Assistant 2026.10.4, and unable
   to load on 2026.12 because of the httpx2 alias) to `pytest-homeassistant`, which Home Assistant publishes with every

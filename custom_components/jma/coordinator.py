@@ -21,6 +21,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+try:  # Home Assistant 2026.12 and newer: logged at INFO, not ERROR (developer blog, 13 Nov 2026)
+    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
+except ImportError:  # 2026.9 to 2026.11, the versions hacs.json still allows: plain UpdateFailed, as before
+    UpdateFailedUnreachable = UpdateFailed  # type: ignore[misc,assignment]
 from homeassistant.util import dt as dt_util
 
 from .api import JmaApi
@@ -256,6 +261,10 @@ class _JmaCoordinator(DataUpdateCoordinator[T], Generic[T]):
             ):
                 _LOGGER.debug("%s: keeping last good data: %s", self.name, err)
                 return self.data
+            # No route to JMA (network, timeout, HTTP status) is the service being unreachable: Home Assistant logs
+            # that at INFO. A file that arrived but did not parse stays an ERROR: it is a change someone must look at.
+            if isinstance(err, JmaFetchError):
+                raise UpdateFailedUnreachable(str(err)) from err
             raise UpdateFailed(str(err)) from err
         if self._payload_warned:
             _LOGGER.info("%s: data is back after %d failed poll(s)", self.name, self._failed_polls)
@@ -952,6 +961,8 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         max_age = INTERVAL_LAYERS * STALE_FACTOR
         # The four sources hold different shapes of frame list (see SOURCES), so the value type is open.
         self.sources: dict[str, LastGood[Any]] = {k: LastGood(max_age) for k in self.SOURCES}
+        # Whether each source's latest failure was a fetch error (no route), not a file that did not parse.
+        self._fetch_failed: dict[str, bool] = {}
         self._kikikuru: LastGood[Kikikuru] = LastGood(max_age)
         self._rain: LastGood[RainOutlook] = LastGood(max_age)
         self._tile = tile_for(cfg.latitude, cfg.longitude, LAYERS_ZOOM)
@@ -963,8 +974,10 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         url, parse = self.SOURCES[key]
         try:
             self.sources[key].ok(parse(await self.api.get_json(url)), now)
+            self._fetch_failed.pop(key, None)
         except PAYLOAD_ERRORS as err:
             self.sources[key].fail(err)
+            self._fetch_failed[key] = isinstance(err, JmaFetchError)
             _LOGGER.debug("layers %s: %s", key, err)
 
     async def _risk_level(self, frame: dict[str, str], elem: str) -> int | None:
@@ -1038,7 +1051,9 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         await asyncio.gather(*(self._source(k, now) for k in self.SOURCES))
         got = {k: s.get(now) for k, s in self.sources.items()}
         if all(v is None for v in got.values()):
-            raise JmaFetchError("layers: no frame list usable: " + "; ".join(
+            # Unreachable only when no list could be fetched; a list that came and did not parse is a parse error.
+            unreachable = all(self._fetch_failed.get(k, False) for k in self.SOURCES)
+            raise (JmaFetchError if unreachable else JmaParseError)("layers: no frame list usable: " + "; ".join(
                 f"{k}: {s.last_error}" for k, s in self.sources.items()))
         await asyncio.gather(
             self._read_kikikuru(got["risk"], self.sources["risk"].last_ok),
