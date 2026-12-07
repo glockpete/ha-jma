@@ -358,10 +358,12 @@ These cases do not stop the set-up: at least one of the four feeds answers, a fi
 optional feed is down. The entry is set up, and each entity waits for its own feed. The other feeds and the
 earthquake connection start after this check.
 
-Later, when a feed cannot be reached (network, timeout, an HTTP error), its entities go unavailable once its last good
-data is too old. On Home Assistant 2026.12 and newer the log says so once at INFO (`jma <feed> is unavailable`),
-and once more when it is back; a file that arrives but cannot be read is logged at ERROR, because a changed file needs a
-look. Home Assistant 2026.9 to 2026.11 log both at ERROR.
+Later, when a feed's server is down (a timeout, no connection, HTTP 5xx or 429), its entities go unavailable once its
+last good data is too old. On Home Assistant 2026.12 and newer the log says so once at INFO (`jma <feed> is
+unavailable`), and again when it is back. Anything else is logged at ERROR, because it needs a look: a file that
+arrives but cannot be read, an HTTP 403, 404 or 410, a redirect, a certificate error or an oversize body, or an outage
+during which one of those also happened. If a feed that was unavailable comes back with a file that cannot be read, one
+WARNING says so. Home Assistant 2026.9 to 2026.11 log every failure at ERROR, as before.
 
 ### Where the lists come from
 

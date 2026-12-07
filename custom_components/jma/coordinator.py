@@ -19,13 +19,9 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from homeassistant.components.weather import Forecast
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import update_coordinator
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-
-try:  # Home Assistant 2026.12 and newer: logged at INFO, not ERROR (developer blog, 13 Nov 2026)
-    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
-except ImportError:  # 2026.9 to 2026.11, the versions hacs.json still allows: plain UpdateFailed, as before
-    UpdateFailedUnreachable = UpdateFailed  # type: ignore[misc,assignment]
 from homeassistant.util import dt as dt_util
 
 from .api import JmaApi
@@ -85,7 +81,7 @@ from .const import (
     VOLCANO_RADIUS_DEFAULT_KM,
     WARNINGS_SUSPECT_MAX_POLLS,
 )
-from .errors import JmaError, JmaFetchError, JmaParseError
+from .errors import JmaError, JmaFetchError, JmaParseError, JmaUnreachableError
 from .memory import AlertMemory
 from .parse_amedas import (
     Observation,
@@ -164,6 +160,10 @@ T = TypeVar("T")
 # fallback read catches so it cannot take a healthy feed down with it.
 PAYLOAD_ERRORS: tuple[type[Exception], ...] = (
     JmaError, KeyError, IndexError, TypeError, ValueError, OverflowError, csv.Error, AttributeError, RecursionError)
+# Home Assistant 2026.12 and newer log UpdateFailedUnreachable at INFO, not ERROR (developer blog, 13 Nov 2026). 2026.9 to
+# 2026.11, which hacs.json still allows, have no such class: plain UpdateFailed, as before. (getattr keeps mypy clean
+# against both.)
+UpdateFailedUnreachable: type[UpdateFailed] = getattr(update_coordinator, "UpdateFailedUnreachable", UpdateFailed)
 # Raised alerts: (event type, payload) to the event entity.
 type FireCallback = Callable[[str, dict[str, Any]], None]
 
@@ -232,6 +232,9 @@ class _JmaCoordinator(DataUpdateCoordinator[T], Generic[T]):
         # once on recovery, when UpdateFailed is raised; nothing is added for that path.)
         self._failed_polls = 0
         self._payload_warned = False
+        # Whether every failure of the current run was an outage (JmaUnreachableError). One file that did not parse
+        # makes the run an ERROR when it ends in UpdateFailed, whatever the last poll's error was.
+        self._run_unreachable = True
 
     async def _fetch(self) -> T:
         raise NotImplementedError
@@ -245,6 +248,12 @@ class _JmaCoordinator(DataUpdateCoordinator[T], Generic[T]):
             # Parser surprises get the same keep-last-good treatment as fetch errors instead of HA's immediate
             # unavailable and a traceback in the log.
             self._failed_polls += 1
+            if not isinstance(err, JmaUnreachableError):
+                if self._run_unreachable and not self.last_update_success:
+                    # Already unavailable, logged at INFO as an outage; Home Assistant logs nothing more for this
+                    # run, so a changed file arriving now would go unseen.
+                    _LOGGER.warning("%s: the feed answers again but cannot be read: %s", self.name, err)
+                self._run_unreachable = False
             if not isinstance(err, JmaError):
                 # Once per run of failures, not once per poll: the feed repeats the same surprise every interval.
                 log = _LOGGER.debug if self._payload_warned else _LOGGER.warning
@@ -261,15 +270,17 @@ class _JmaCoordinator(DataUpdateCoordinator[T], Generic[T]):
             ):
                 _LOGGER.debug("%s: keeping last good data: %s", self.name, err)
                 return self.data
-            # No route to JMA (network, timeout, HTTP status) is the service being unreachable: Home Assistant logs
-            # that at INFO. A file that arrived but did not parse stays an ERROR: it is a change someone must look at.
-            if isinstance(err, JmaFetchError):
+            # A run of nothing but outages (timeout, no connection, HTTP 5xx/429) is the service being unreachable:
+            # Home Assistant logs that at INFO. Anything else in the run (a file that did not parse, a 403/404/410,
+            # a redirect) stays an ERROR: it is a change someone must look at.
+            if self._run_unreachable:
                 raise UpdateFailedUnreachable(str(err)) from err
             raise UpdateFailed(str(err)) from err
         if self._payload_warned:
             _LOGGER.info("%s: data is back after %d failed poll(s)", self.name, self._failed_polls)
         self._failed_polls = 0
         self._payload_warned = False
+        self._run_unreachable = True
         self.last_ok = dt_util.utcnow()
         self.last_error = None
         self.last_error_type = None
@@ -349,6 +360,7 @@ class AmedasCoordinator(_JmaCoordinator[Observation]):
         # unseen; feed health reads these (reason `amedas_station`).
         self.station_ok: dict[str, datetime | None] = {}
         self.station_error: dict[str, str | None] = {}
+        self._station_unreachable: dict[str, bool] = {}
 
     async def _station(self, station: str, ymd: str, hh: str) -> Observation | None:
         try:
@@ -358,6 +370,7 @@ class AmedasCoordinator(_JmaCoordinator[Observation]):
         except PAYLOAD_ERRORS as err:  # one odd station file never hides the other station
             _LOGGER.debug("amedas %s: %s", station, err)
             self.station_error[station] = str(err)
+            self._station_unreachable[station] = isinstance(err, JmaUnreachableError)
             return None
         if obs.observed_at is None:
             self.station_error[station] = "no usable value in the file"
@@ -378,7 +391,9 @@ class AmedasCoordinator(_JmaCoordinator[Observation]):
                 self._station(self.cfg.station_secondary, ymd, hh),
             )
         if primary is None and secondary is None:
-            raise JmaError("amedas: neither station answered")
+            asked = {self.cfg.station_primary, self.cfg.station_secondary}
+            outage = all(self._station_unreachable.get(s, False) for s in asked)
+            raise (JmaUnreachableError if outage else JmaError)("amedas: neither station answered")
         return merge_observations(primary, secondary)
 
 
@@ -961,8 +976,6 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         max_age = INTERVAL_LAYERS * STALE_FACTOR
         # The four sources hold different shapes of frame list (see SOURCES), so the value type is open.
         self.sources: dict[str, LastGood[Any]] = {k: LastGood(max_age) for k in self.SOURCES}
-        # Whether each source's latest failure was a fetch error (no route), not a file that did not parse.
-        self._fetch_failed: dict[str, bool] = {}
         self._kikikuru: LastGood[Kikikuru] = LastGood(max_age)
         self._rain: LastGood[RainOutlook] = LastGood(max_age)
         self._tile = tile_for(cfg.latitude, cfg.longitude, LAYERS_ZOOM)
@@ -970,15 +983,16 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         self._risk_levels: dict[tuple[str, str, str, str], int] = {}
         self._rasrf_bands: dict[tuple[str, str, str], int] = {}
 
-    async def _source(self, key: str, now: datetime) -> None:
+    async def _source(self, key: str, now: datetime) -> Exception | None:
+        """Fetch and parse one list; the error, if it failed."""
         url, parse = self.SOURCES[key]
         try:
             self.sources[key].ok(parse(await self.api.get_json(url)), now)
-            self._fetch_failed.pop(key, None)
         except PAYLOAD_ERRORS as err:
             self.sources[key].fail(err)
-            self._fetch_failed[key] = isinstance(err, JmaFetchError)
             _LOGGER.debug("layers %s: %s", key, err)
+            return err
+        return None
 
     async def _risk_level(self, frame: dict[str, str], elem: str) -> int | None:
         key = (frame["basetime"], frame["member"], frame["validtime"], elem)
@@ -1048,12 +1062,12 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
 
     async def _fetch(self) -> LayersState:
         now = dt_util.utcnow()
-        await asyncio.gather(*(self._source(k, now) for k in self.SOURCES))
+        errors = await asyncio.gather(*(self._source(k, now) for k in self.SOURCES))
         got = {k: s.get(now) for k, s in self.sources.items()}
         if all(v is None for v in got.values()):
-            # Unreachable only when no list could be fetched; a list that came and did not parse is a parse error.
-            unreachable = all(self._fetch_failed.get(k, False) for k in self.SOURCES)
-            raise (JmaFetchError if unreachable else JmaParseError)("layers: no frame list usable: " + "; ".join(
+            # An outage only when every list failed with one; a list that came and did not parse is a parse error.
+            outage = all(isinstance(e, JmaUnreachableError) for e in errors)
+            raise (JmaUnreachableError if outage else JmaParseError)("layers: no frame list usable: " + "; ".join(
                 f"{k}: {s.last_error}" for k, s in self.sources.items()))
         await asyncio.gather(
             self._read_kikikuru(got["risk"], self.sources["risk"].last_ok),
