@@ -10,6 +10,7 @@ targetTimes files are lists of {basetime, validtime, elements[, member]}:
   for example the latest run (member "immed") may carry +1..+6 h while the previous run ("none") carries
   +8..+15 h, and a later hourly run carries all of +1..+15 h. JMA's map keeps, per validtime, the newest
   basetime that carries it; this parser does the same.
+  The newest observed frame and its forecasts are also read at the configured place (storm_nowcast).
 - himawari (/himawari/data/satimg/targetTimes_jp.json): every 2.5 min, no elements.
 """
 
@@ -32,6 +33,9 @@ from .const import (
     RAIN_BAND_RAIN,
     RASRF_AFTER,
     RISK_FRAMES,
+    STORM_RADIUS,
+    THUNDER_PALETTE,
+    TORNADO_PALETTE,
     URL_GSI_FLOOD_TILE,
     URL_HIMAWARI_TILE,
     URL_LIDEN_GEOJSON,
@@ -258,4 +262,49 @@ def rain_outlook(basetime: str, frames: list[tuple[str, int | None]]) -> RainOut
         series=series,
         max_mmh=BAND_MMH[max(known)][1] if known else None,
         first_rain=first,
+    )
+
+
+STORM_PALETTES: dict[str, dict[tuple[int, int, int], int]] = {"thns": THUNDER_PALETTE, "trns": TORNADO_PALETTE}
+
+
+def storm_level_at(png: bytes, px: int, py: int, element: str, radius: int = STORM_RADIUS) -> int:
+    """Highest 雷活動度 (thns, 0-4) or 竜巻発生確度 (trns, 0-2) in the (2r+1)^2 block around (px, py)."""
+    palette = STORM_PALETTES[element]
+    return max((_level_of(rgba, palette, element) for rgba in tile_block(png, px, py, radius, f"{element} tile")),
+               default=0)
+
+
+def storm_point_frames(frames: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Of n3_frames' list, the frames read at the place: the newest observed one (basetime == validtime) and the
+    forecasts of that basetime, ascending. Older observed frames only feed the map."""
+    observed = [f for f in frames if f["basetime"] == f["validtime"]]
+    if not observed:
+        return []
+    base = observed[-1]["basetime"]
+    return [observed[-1], *(f for f in frames if f["basetime"] == base and f["validtime"] > base)]
+
+
+@dataclass(frozen=True)
+class StormNowcast:
+    """雷 or 竜巻 nowcast at the configured place. A level is None when its tile could not be read."""
+
+    basetime: str
+    now: int | None
+    max_next_hour: int | None
+    series: list[dict[str, Any]]
+    unread: int
+
+
+def storm_nowcast(basetime: str, frames: list[tuple[str, int | None]]) -> StormNowcast:
+    """frames: (validtime, level or None), ascending; the first is the observed frame at basetime."""
+    series: list[dict[str, Any]] = [{"time": parse_jma_time(v).isoformat(), "level": lv} for v, lv in frames]
+    now = next((lv for v, lv in frames if v == basetime), None)
+    known = [lv for v, lv in frames if v > basetime and lv is not None]
+    return StormNowcast(
+        basetime=basetime,
+        now=now,
+        max_next_hour=max(known) if known else None,
+        series=series,
+        unread=sum(1 for _v, lv in frames if lv is None),
     )

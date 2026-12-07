@@ -32,6 +32,12 @@
       "kikikuru": {
         "default": "mdi:home-flood"
       },
+      "thunder_activity": {
+        "default": "mdi:weather-lightning"
+      },
+      "tornado_probability": {
+        "default": "mdi:weather-tornado"
+      },
       "japan": {
         "default": "mdi:map-outline"
       },

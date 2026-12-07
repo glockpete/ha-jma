@@ -122,6 +122,12 @@
       "rain_outlook": {
         "name": "Rain outlook"
       },
+      "thunder_activity": {
+        "name": "Thunder activity"
+      },
+      "tornado_probability": {
+        "name": "Tornado probability"
+      },
       "japan": {
         "name": "Japan"
       },
