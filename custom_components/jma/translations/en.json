@@ -125,8 +125,8 @@
       "thunder_activity": {
         "name": "Thunder activity"
       },
-      "tornado_probability": {
-        "name": "Tornado probability"
+      "tornado_potential": {
+        "name": "Tornado potential"
       },
       "japan": {
         "name": "Japan"

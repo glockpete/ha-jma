@@ -35,7 +35,7 @@
       "thunder_activity": {
         "default": "mdi:weather-lightning"
       },
-      "tornado_probability": {
+      "tornado_potential": {
         "default": "mdi:weather-tornado"
       },
       "japan": {

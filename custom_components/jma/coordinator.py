@@ -48,6 +48,7 @@ from .const import (
     NOWCAST_ZOOM,
     RASRF_MAX_FRAMES,
     STALE_FACTOR,
+    STORM_MAX_AGE,
     STORM_MAX_FRAMES,
     STORM_ZOOM,
     TILE_MAX_INFLIGHT,
@@ -130,6 +131,7 @@ from .parse_nowcast import (
     WetHold,
     band_at,
     frame_lists,
+    parse_jma_time,
     rain_series,
     tile_for,
 )
@@ -1030,12 +1032,11 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         return self._rasrf_bands[key]
 
     async def _read_rain(self, rasrf: tuple[str, list[dict[str, str]]] | None,
-                         listed_at: datetime | None) -> None:
+                         listed_at: datetime | None, sem: asyncio.Semaphore) -> None:
         if not rasrf or listed_at is None:
             return
         basetime, frames = rasrf
         frames = _first(frames, RASRF_MAX_FRAMES, "rasrf frames")
-        sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)
         try:
             bands = await asyncio.gather(*(self._rasrf_band(f, sem) for f in frames))
         except PAYLOAD_ERRORS as err:  # the rain outlook fails alone
@@ -1051,42 +1052,56 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
             rain_outlook(basetime, [(f["validtime"], b) for f, b in zip(frames, bands, strict=False)]), listed_at)
 
     async def _storm_level(self, element: str, frame: dict[str, str], sem: asyncio.Semaphore) -> int | None:
+        """The level in one frame's tile, or None when it could not be read (404, HTTP error, odd tile, a colour not
+        in the legend). Only a reading is cached, never a failure: the next poll asks for that tile again."""
         key = (element, frame["basetime"], frame["validtime"])
         if key not in self._storm_levels:
             x, y, px, py = self._storm_tile
-            png = await _limited(sem, self.api.get_bytes, STORM_TILES[element].format(
-                basetime=frame["basetime"], validtime=frame["validtime"], z=STORM_ZOOM, x=x, y=y))
-            if png is None:
-                return None  # not on the CDN yet: never cache a 404 as level 0
-            self._storm_levels[key] = await self.hass.async_add_executor_job(
-                storm_level_at, png, px, py, element)
+            try:
+                png = await _limited(sem, self.api.get_bytes, STORM_TILES[element].format(
+                    basetime=frame["basetime"], validtime=frame["validtime"], z=STORM_ZOOM, x=x, y=y))
+                if png is None:
+                    return None  # not on the CDN yet
+                level = await self.hass.async_add_executor_job(storm_level_at, png, px, py, element)
+            except PAYLOAD_ERRORS as err:
+                _LOGGER.debug("%s tile %s: %s", element, frame["validtime"], err)
+                return None
+            if level is None:
+                return None
+            self._storm_levels[key] = level
         return self._storm_levels[key]
 
-    async def _read_storm(self, n3: dict[str, list[dict[str, str]]] | None, listed_at: datetime | None) -> None:
-        """雷活動度 and 竜巻発生確度 at the place: the newest observed frame and its forecasts, each element alone."""
+    async def _read_storm(self, n3: dict[str, list[dict[str, str]]] | None, listed_at: datetime | None,
+                          sem: asyncio.Semaphore) -> None:
+        """雷活動度 and 竜巻発生確度 at the place: the newest observed frame and its forecasts, each element alone. The
+        observed frame is the state: without it, or when it is older than STORM_MAX_AGE (a list that stopped moving),
+        the element fails rather than read "none now". A forecast frame that cannot be read only counts as unread."""
         if not n3 or listed_at is None:
             return
-        sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)
-        keep: set[tuple[str, str, str]] = set()
+        now = dt_util.utcnow()
+        wanted = {
+            element: _first(storm_point_frames(n3.get(element) or []), STORM_MAX_FRAMES, f"{element} frames")
+            for element in self._storm}
+        # The cache keeps every frame still listed, whether or not its element reads well this poll.
+        keep = {(e, f["basetime"], f["validtime"]) for e, frames in wanted.items() for f in frames}
+        self._storm_levels = {k: v for k, v in self._storm_levels.items() if k in keep}
         for element, result in self._storm.items():
-            frames = _first(storm_point_frames(n3.get(element) or []), STORM_MAX_FRAMES, f"{element} frames")
-            if not frames:
-                result.fail(f"no observed {element} frame")
-                continue
+            frames = wanted[element]
             try:
+                if not frames:
+                    raise JmaParseError(f"no observed {element} frame")
+                base = frames[0]["basetime"]
+                if now - parse_jma_time(base) > STORM_MAX_AGE:
+                    raise JmaParseError(f"newest observed {element} frame {base} is older than {STORM_MAX_AGE}")
                 levels = await asyncio.gather(*(self._storm_level(element, f, sem) for f in frames))
-            except PAYLOAD_ERRORS as err:  # an odd tile: this element fails alone
+                if levels[0] is None:
+                    raise JmaParseError(f"{element} tile of the newest observed frame not readable yet")
+                reading = storm_nowcast(base, [(f["validtime"], lv) for f, lv in zip(frames, levels, strict=True)])
+            except PAYLOAD_ERRORS as err:  # this element fails alone
                 result.fail(err)
                 _LOGGER.debug("%s at the place: %s", element, err)
                 continue
-            keep |= {(element, f["basetime"], f["validtime"]) for f in frames}
-            if levels[0] is None:
-                # The observed frame is the state; without it the reading would claim "no thunder now".
-                result.fail(f"no {element} tile for the newest observed frame yet")
-                continue
-            result.ok(storm_nowcast(frames[0]["basetime"],
-                                    [(f["validtime"], lv) for f, lv in zip(frames, levels, strict=True)]), listed_at)
-        self._storm_levels = {k: v for k, v in self._storm_levels.items() if k in keep}
+            result.ok(reading, listed_at)
 
     async def _fetch(self) -> LayersState:
         now = dt_util.utcnow()
@@ -1095,10 +1110,11 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         if all(v is None for v in got.values()):
             raise JmaFetchError("layers: no frame list usable: " + "; ".join(
                 f"{k}: {s.last_error}" for k, s in self.sources.items()))
+        sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)  # one budget for the poll's rasrf and storm tiles
         await asyncio.gather(
             self._read_kikikuru(got["risk"], self.sources["risk"].last_ok),
-            self._read_rain(got["rasrf"], self.sources["rasrf"].last_ok),
-            self._read_storm(got["n3"], self.sources["n3"].last_ok),
+            self._read_rain(got["rasrf"], self.sources["rasrf"].last_ok, sem),
+            self._read_storm(got["n3"], self.sources["n3"].last_ok, sem),
         )
         return LayersState(layers_attribute(**got), self._kikikuru.get(now), self._rain.get(now),
                            thunder=self._storm["thns"].get(now), tornado=self._storm["trns"].get(now))

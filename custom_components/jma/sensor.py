@@ -1,5 +1,6 @@
 """Sensors: warning level + outlook, rain next hour + outlook, radar frames (+ map layers),
-overview, last earthquake, typhoon, volcano, WBGT, キキクル at the configured place, nationwide city forecast."""
+overview, last earthquake, typhoon, volcano, WBGT, キキクル, 雷活動度 and 竜巻発生確度 at the configured place, nationwide city
+forecast."""
 
 from __future__ import annotations
 
@@ -74,7 +75,7 @@ async def async_setup_entry(
         KikikuruSensor(entry),
         RainOutlookSensor(entry),
         ThunderActivitySensor(entry),
-        TornadoProbabilitySensor(entry),
+        TornadoPotentialSensor(entry),
         JapanSensor(entry),
     ]
     async_add_entities(sensors)
@@ -487,11 +488,11 @@ class ThunderActivitySensor(_StormSensor):
         return d.thunder if d else None
 
 
-class TornadoProbabilitySensor(_StormSensor):
+class TornadoPotentialSensor(_StormSensor):
     """竜巻発生確度 at the configured place: 0 (none) to 2."""
 
     def __init__(self, entry: JmaConfigEntry) -> None:
-        super().__init__(entry, "tornado_probability", entry.runtime_data.layers)
+        super().__init__(entry, "tornado_potential", entry.runtime_data.layers)
 
     def _reading(self) -> StormNowcast | None:
         d = self.coordinator.data

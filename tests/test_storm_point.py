@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 from unittest.mock import AsyncMock
@@ -10,16 +11,18 @@ import pytest
 from homeassistant.core import HomeAssistant
 from PIL import Image
 
-from custom_components.jma.const import THUNDER_PALETTE, TORNADO_PALETTE
 from custom_components.jma.errors import JmaParseError
 from custom_components.jma.parse_layers import n3_frames, storm_level_at, storm_nowcast, storm_point_frames
 
 from .conftest import STORM_PX, STORM_PY, mock_jma, setup
 from .helpers import load_json
 
-EVENING = "2026-09-27T14:30:00+00:00"  # after the newest N3 frame of targetTimes_N3_b.json
+EVENING = "2026-09-27T14:12:00+00:00"  # 12 minutes after the newest N3 frame of targetTimes_N3_b.json
 THUNDER = "sensor.jma_chiyoda_thunder_activity"
-TORNADO = "sensor.jma_chiyoda_tornado_probability"
+TORNADO = "sensor.jma_chiyoda_tornado_potential"
+# JMA's legend, written out here rather than read from const.py, so a changed constant fails a test.
+THUNDER_LEGEND = {(255, 245, 0): 1, (255, 170, 0): 2, (255, 40, 0): 3, (200, 0, 255): 4}
+TORNADO_LEGEND = {(250, 245, 0): 1, (255, 40, 0): 2}
 FRAMES = storm_point_frames(n3_frames(load_json("targetTimes_N3_b.json"), "thns"))
 
 
@@ -40,17 +43,21 @@ def _dot(rgb: tuple[int, int, int], x: int, y: int) -> bytes:
 
 # ---------- palette ----------
 
-@pytest.mark.parametrize(("element", "palette"), [("thns", THUNDER_PALETTE), ("trns", TORNADO_PALETTE)])
+@pytest.mark.parametrize(("element", "palette"), [("thns", THUNDER_LEGEND), ("trns", TORNADO_LEGEND)])
 def test_every_legend_colour_reads_its_level(element, palette) -> None:
     for rgb, level in palette.items():
         assert storm_level_at(_solid((*rgb, 255)), 100, 100, element) == level
 
 
-def test_transparent_is_zero_and_an_unknown_colour_is_zero_and_logged(caplog) -> None:
+def test_transparent_is_zero_and_an_unknown_colour_is_unread_and_logged(caplog) -> None:
     assert storm_level_at(_solid((0, 0, 0, 0)), 100, 100, "thns") == 0
     with caplog.at_level(logging.INFO, logger="custom_components.jma.parse_layers"):
-        assert storm_level_at(_solid((10, 200, 10, 255)), 100, 100, "trns") == 0
+        assert storm_level_at(_solid((10, 200, 10, 255)), 100, 100, "trns") is None
+        # one odd pixel next to a known level: unread too, never a lower level
+        assert storm_level_at(_dot((10, 200, 11), 100, 101), 100, 100, "thns") is None
     assert "Unlisted trns colour (10, 200, 10)" in caplog.text
+    # a grey placeholder tile served with HTTP 200 is not "no thunder"
+    assert storm_level_at(_solid((128, 128, 128, 255)), 100, 100, "thns") is None
 
 
 def test_a_near_colour_reads_as_its_legend_level() -> None:
@@ -94,6 +101,12 @@ async def test_calm_tiles_give_zero_now_and_next_hour(tokyo: HomeAssistant, aioc
     freezer.move_to(EVENING)
     mock_jma(aioclient_mock)
     await setup(tokyo, entry)
+    # the z8 tile of the tests' place, written out: a changed zoom or template fails here
+    asked = {str(url) for _method, url, _data, _headers in aioclient_mock.mock_calls}
+    assert ("https://www.jma.go.jp/bosai/jmatile/data/nowc/20260927140000/none/20260927140000/surf/thns/8/227/100.png"
+            in asked)
+    assert ("https://www.jma.go.jp/bosai/jmatile/data/nowc/20260927140000/none/20260927150000/surf/trns/8/227/100.png"
+            in asked)
     for entity_id in (THUNDER, TORNADO):
         state = tokyo.states.get(entity_id)
         assert state.state == "0", entity_id
@@ -134,18 +147,23 @@ async def test_levels_now_and_ahead(tokyo: HomeAssistant, aioclient_mock, entry,
     px, py = STORM_PX, STORM_PY
     await _refresh(tokyo, entry, _serve({
         "thns": {"20260927140000": _dot((255, 170, 0), px, py), "20260927143000": _dot((200, 0, 255), px, py),
-                 "20260927150000": None},
+                 "20260927150000": None, "20260927141000": b"<html>busy</html>",
+                 "20260927142000": _solid((128, 128, 128, 255))},
         "trns": {"20260927144000": _dot((255, 40, 0), px, py)},
     }))
     thunder = tokyo.states.get(THUNDER)
     assert thunder.state == "2"
     assert thunder.attributes["max_next_hour"] == 4
-    assert thunder.attributes["unread"] == 1  # the +60 min tile was not on the CDN yet
-    assert [s["level"] for s in thunder.attributes["series"]] == [2, 0, 0, 4, 0, 0, None]
+    # +10 min odd body, +20 min grey placeholder, +60 min not on the CDN yet: unread, not 0, and the state stands
+    assert thunder.attributes["unread"] == 3
+    assert [s["level"] for s in thunder.attributes["series"]] == [2, None, None, 4, 0, 0, None]
     tornado = tokyo.states.get(TORNADO)
     assert (tornado.state, tornado.attributes["max_next_hour"]) == ("0", 2)
-    # the 404 is not cached: the next poll asks for that tile again
-    assert ("thns", "20260927140000", "20260927150000") not in entry.runtime_data.layers._storm_levels
+    # a failure is not cached: the next poll asks for that tile again; the readings are
+    cached = entry.runtime_data.layers._storm_levels
+    assert ("thns", "20260927140000", "20260927150000") not in cached
+    assert ("thns", "20260927140000", "20260927141000") not in cached
+    assert cached[("thns", "20260927140000", "20260927143000")] == 4
 
 
 async def test_no_observed_tile_keeps_the_last_reading_then_goes_unavailable(
@@ -165,17 +183,53 @@ async def test_no_observed_tile_keeps_the_last_reading_then_goes_unavailable(
     assert tokyo.states.get(TORNADO).state == "0"  # the other element is not touched
 
 
-async def test_a_bad_tile_fails_its_element_alone(tokyo: HomeAssistant, aioclient_mock, entry, freezer) -> None:
+async def test_a_bad_observed_tile_fails_its_element_alone_and_keeps_the_cache(
+    tokyo: HomeAssistant, aioclient_mock, entry, freezer
+) -> None:
     freezer.move_to(EVENING)
     mock_jma(aioclient_mock)
     await setup(tokyo, entry)
     layers = entry.runtime_data.layers
     layers._storm["trns"].last_ok = None
-    await _refresh(tokyo, entry, _serve({"trns": {"20260927142000": b"<html>busy</html>"}}))
+    del layers._storm_levels[("trns", "20260927140000", "20260927140000")]  # the observed reading is gone
+    layers.api.get_bytes = AsyncMock(side_effect=_serve({"trns": {"20260927140000": b"<html>busy</html>"}}))
+    await layers.async_refresh()
+    await tokyo.async_block_till_done()
     assert tokyo.states.get(TORNADO).state == "unavailable"
-    assert "trns tile" in layers._storm["trns"].last_error
+    assert "not readable" in layers._storm["trns"].last_error
     assert tokyo.states.get(THUNDER).state == "0"
     assert tokyo.states.get("sensor.jma_chiyoda_kikikuru").state == "0"  # the rest of the poll stands
+    # only the failed tile was asked for again: the six good trns readings from setup stayed cached
+    asked = [c.args[0] for c in layers.api.get_bytes.await_args_list if "/surf/trns/" in c.args[0]]
+    assert len(asked) == 1
+
+
+async def test_an_old_observed_frame_is_not_now(tokyo: HomeAssistant, aioclient_mock, entry, freezer) -> None:
+    """A frame list that stopped moving still answers 200; its newest frame must not stand as "now" for ever."""
+    freezer.move_to(EVENING)
+    mock_jma(aioclient_mock)
+    await setup(tokyo, entry)
+    layers = entry.runtime_data.layers
+    freezer.move_to("2026-09-27T14:31:00+00:00")
+    layers._storm["thns"].last_ok = layers._storm["trns"].last_ok = None
+    await layers.async_refresh()
+    await tokyo.async_block_till_done()
+    assert tokyo.states.get(THUNDER).state == "unavailable"
+    assert "older than 0:30:00" in layers._storm["thns"].last_error
+
+
+async def test_a_malformed_forecast_time_fails_its_element_alone(
+    tokyo: HomeAssistant, aioclient_mock, entry, freezer
+) -> None:
+    freezer.move_to(EVENING)
+    mock_jma(aioclient_mock)
+    await setup(tokyo, entry)
+    layers = entry.runtime_data.layers
+    bad = [*FRAMES, {"basetime": "20260927140000", "validtime": "20260927150000Z"}]
+    layers.api.get_bytes = AsyncMock(return_value=None)  # its tile: not on the CDN
+    await layers._read_storm({"thns": bad, "trns": FRAMES}, layers.sources["n3"].last_ok, asyncio.Semaphore(6))
+    assert "unconverted data" in layers._storm["thns"].last_error
+    assert layers._storm["trns"].last_error is None
 
 
 async def test_a_list_without_an_observed_frame_fails_the_reading(
@@ -185,10 +239,10 @@ async def test_a_list_without_an_observed_frame_fails_the_reading(
     mock_jma(aioclient_mock)
     await setup(tokyo, entry)
     layers = entry.runtime_data.layers
-    await layers._read_storm({"thns": [], "trns": FRAMES}, layers.sources["n3"].last_ok)
+    await layers._read_storm({"thns": [], "trns": FRAMES}, layers.sources["n3"].last_ok, asyncio.Semaphore(6))
     assert layers._storm["thns"].last_error == "no observed thns frame"
     assert layers._storm["trns"].last_error is None
     # no list at all: nothing is read and nothing fails
     layers._storm["thns"].last_error = None
-    await layers._read_storm(None, None)
+    await layers._read_storm(None, None, asyncio.Semaphore(6))
     assert layers._storm["thns"].last_error is None

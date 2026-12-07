@@ -2,7 +2,8 @@
 
 targetTimes files are lists of {basetime, validtime, elements[, member]}:
 - N3 (/jmatile/data/nowc/targetTimes_N3.json): thns/trns observed every 10 min (basetime ==
-  validtime) + the newest basetime's forecasts at +10..+60 min; 5-min rows carry `liden` only.
+  validtime) + the newest basetime's forecasts at +10..+60 min; 5-min rows carry `liden` only. The newest
+  observed frame and its forecasts are also read at the configured place (storm_nowcast).
 - risk (/jmatile/data/risk/targetTimes.json): one frame per 10 min, member immed0/immed1/immed2
   for the newest three, "none" before.
 - rasrf (/jmatile/data/rasrf/targetTimes.json): analyses (basetime == validtime), hourly forecasts
@@ -10,7 +11,6 @@ targetTimes files are lists of {basetime, validtime, elements[, member]}:
   for example the latest run (member "immed") may carry +1..+6 h while the previous run ("none") carries
   +8..+15 h, and a later hourly run carries all of +1..+15 h. JMA's map keeps, per validtime, the newest
   basetime that carries it; this parser does the same.
-  The newest observed frame and its forecasts are also read at the configured place (storm_nowcast).
 - himawari (/himawari/data/satimg/targetTimes_jp.json): every 2.5 min, no elements.
 """
 
@@ -268,11 +268,29 @@ def rain_outlook(basetime: str, frames: list[tuple[str, int | None]]) -> RainOut
 STORM_PALETTES: dict[str, dict[tuple[int, int, int], int]] = {"thns": THUNDER_PALETTE, "trns": TORNADO_PALETTE}
 
 
-def storm_level_at(png: bytes, px: int, py: int, element: str, radius: int = STORM_RADIUS) -> int:
-    """Highest 雷活動度 (thns, 0-4) or 竜巻発生確度 (trns, 0-2) in the (2r+1)^2 block around (px, py)."""
+def _storm_level_of(rgba: tuple[int, int, int, int], palette: dict[tuple[int, int, int], int], name: str) -> int | None:
+    r, g, b, a = rgba
+    if a < 128:
+        return 0
+    level = palette.get((r, g, b))
+    if level is not None:
+        return level
+    nearest = nearest_colour(palette, (r, g, b))
+    if nearest is not None:
+        return palette[nearest]
+    log = _LOGGER.info if first_sighting(_UNKNOWN_SEEN, (name, (r, g, b))) else _LOGGER.debug
+    log("Unlisted %s colour %s: the frame is left unread", name, (r, g, b))
+    return None
+
+
+def storm_level_at(png: bytes, px: int, py: int, element: str, radius: int = STORM_RADIUS) -> int | None:
+    """Highest 雷活動度 (thns, 0-4) or 竜巻発生確度 (trns, 0-2) in the (2r+1)^2 block around (px, py). None when an
+    opaque pixel of the block is no legend colour: a placeholder or a changed legend must not read as "none"."""
     palette = STORM_PALETTES[element]
-    return max((_level_of(rgba, palette, element) for rgba in tile_block(png, px, py, radius, f"{element} tile")),
-               default=0)
+    levels = [_storm_level_of(rgba, palette, element) for rgba in tile_block(png, px, py, radius, f"{element} tile")]
+    if any(lv is None for lv in levels):
+        return None
+    return max((lv for lv in levels if lv is not None), default=0)
 
 
 def storm_point_frames(frames: list[dict[str, str]]) -> list[dict[str, str]]:
