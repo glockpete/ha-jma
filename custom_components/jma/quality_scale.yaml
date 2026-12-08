@@ -35,7 +35,7 @@ rules:
   docs-installation-parameters: done  # README "Set up"
   entity-unavailable: done  # CoordinatorEntity for the polled feeds; sensor.py _QuakeSocketSensor after a 10-minute socket outage (a connection must last 60 s to end an outage)
   integration-owner: done  # manifest codeowners @glockpete
-  log-when-unavailable: done  # quake_ws.py one WARNING per outage of the shared connection and one INFO when back (a connection must last 60 s to end an outage); coordinator.py one WARNING per run of failed polls
+  log-when-unavailable: done  # quake_ws.py one WARNING per outage of the shared connection and one INFO when back (a connection must last 60 s to end an outage); coordinator.py one WARNING per run of unexpected payloads; a run of outages only (timeout, no connection, 5xx/429) raises UpdateFailedUnreachable (2026.12+, INFO), anything else in it UpdateFailed (ERROR)
   parallel-updates: done  # PARALLEL_UPDATES = 0 in sensor.py, binary_sensor.py, weather.py, event.py
   reauthentication-flow:
     status: exempt

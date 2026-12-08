@@ -22,6 +22,12 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **Quieter log when JMA is down:** on Home Assistant 2026.12 and newer, a feed whose server is down (a timeout, no
+  connection, HTTP 5xx or 429) raises `UpdateFailedUnreachable`, which Home Assistant logs at INFO instead of ERROR.
+  The same goes for Open-Meteo and the Ministry of the Environment. These stay at ERROR, because they need a look: a
+  file that cannot be read, an HTTP 403, 404 or 410, a redirect, a certificate error, an oversize body, or an outage
+  that one of those interrupted. A feed that comes back unreadable after an outage logs one WARNING. Home Assistant
+  2026.9 to 2026.11 behave as before.
 - **Tests run on Home Assistant 2026.12 with its own test package.** The suite moves from
   `pytest-homeassistant-custom-component` (no release since 25 Oct 2026, stuck on Home Assistant 2026.10.4, and unable
   to load on 2026.12 because of the httpx2 alias) to `pytest-homeassistant`, which Home Assistant publishes with every

@@ -25,7 +25,7 @@ from typing import Any
 import aiohttp
 
 from .const import HTTP_MAX_BODY_BYTES, USER_AGENT
-from .errors import JmaFetchError, JmaParseError
+from .errors import JmaFetchError, JmaParseError, JmaUnreachableError
 
 # `total` covers the whole exchange, the body read included: a body that drips in cannot hold a poll for good.
 TIMEOUT = aiohttp.ClientTimeout(total=20)
@@ -106,6 +106,13 @@ class SharedHttp:
             self._fresh_bytes -= len(dropped)
 
 
+def _status_error(url: str, status: int) -> JmaFetchError:
+    """5xx and 429: the server is down or busy (unreachable). Any other 4xx: the URL moved or is refused."""
+    if status >= 500 or status == 429:
+        return JmaUnreachableError(f"{url}: HTTP {status}")
+    return JmaFetchError(f"{url}: HTTP {status}")
+
+
 class JmaApi:
     """Thin GET helpers raising JmaFetchError / JmaParseError. With `shared`, the savings in the module doc."""
 
@@ -176,7 +183,11 @@ class JmaApi:
                 if conditional and self.shared is not None and resp.status == 200:
                     self.shared.remember(key, resp.headers.get("ETag"), resp.headers.get("Last-Modified"), body)
                 return resp.status, body
-        except (TimeoutError, aiohttp.ClientError) as err:
+        except aiohttp.ClientSSLError as err:  # a certificate problem is a change to look at, not an outage
+            raise JmaFetchError(f"{url}: {err!r}") from err
+        except (TimeoutError, aiohttp.ClientConnectionError) as err:
+            raise JmaUnreachableError(f"{url}: {err!r}") from err
+        except aiohttp.ClientError as err:  # a cut-off or malformed response, among others
             raise JmaFetchError(f"{url}: {err!r}") from err
 
     @staticmethod
@@ -206,13 +217,13 @@ class JmaApi:
         if status == 404:
             return None
         if status >= 400:
-            raise JmaFetchError(f"{url}: HTTP {status}")
+            raise _status_error(url, status)
         return body
 
     async def get_text(self, url: str, params: Any = None) -> str:
         status, body = await self._get(url, params, conditional=True)
         if status >= 400:
-            raise JmaFetchError(f"{url}: HTTP {status}")
+            raise _status_error(url, status)
         return body.decode("utf-8", errors="replace")
 
     async def get_json(self, url: str, params: Any = None) -> Any:
