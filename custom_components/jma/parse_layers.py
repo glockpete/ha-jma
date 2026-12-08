@@ -2,7 +2,8 @@
 
 targetTimes files are lists of {basetime, validtime, elements[, member]}:
 - N3 (/jmatile/data/nowc/targetTimes_N3.json): thns/trns observed every 10 min (basetime ==
-  validtime) + the newest basetime's forecasts at +10..+60 min; 5-min rows carry `liden` only.
+  validtime) + the newest basetime's forecasts at +10..+60 min; 5-min rows carry `liden` only. The newest
+  observed frame and its forecasts are also read at the configured place (storm_nowcast).
 - risk (/jmatile/data/risk/targetTimes.json): one frame per 10 min, member immed0/immed1/immed2
   for the newest three, "none" before.
 - rasrf (/jmatile/data/rasrf/targetTimes.json): analyses (basetime == validtime), hourly forecasts
@@ -32,6 +33,9 @@ from .const import (
     RAIN_BAND_RAIN,
     RASRF_AFTER,
     RISK_FRAMES,
+    STORM_RADIUS,
+    THUNDER_PALETTE,
+    TORNADO_PALETTE,
     URL_GSI_FLOOD_TILE,
     URL_HIMAWARI_TILE,
     URL_LIDEN_GEOJSON,
@@ -258,4 +262,67 @@ def rain_outlook(basetime: str, frames: list[tuple[str, int | None]]) -> RainOut
         series=series,
         max_mmh=BAND_MMH[max(known)][1] if known else None,
         first_rain=first,
+    )
+
+
+STORM_PALETTES: dict[str, dict[tuple[int, int, int], int]] = {"thns": THUNDER_PALETTE, "trns": TORNADO_PALETTE}
+
+
+def _storm_level_of(rgba: tuple[int, int, int, int], palette: dict[tuple[int, int, int], int], name: str) -> int | None:
+    r, g, b, a = rgba
+    if a < 128:
+        return 0
+    level = palette.get((r, g, b))
+    if level is not None:
+        return level
+    nearest = nearest_colour(palette, (r, g, b))
+    if nearest is not None:
+        return palette[nearest]
+    log = _LOGGER.info if first_sighting(_UNKNOWN_SEEN, (name, (r, g, b))) else _LOGGER.debug
+    log("Unlisted %s colour %s: the frame is left unread", name, (r, g, b))
+    return None
+
+
+def storm_level_at(png: bytes, px: int, py: int, element: str, radius: int = STORM_RADIUS) -> int | None:
+    """Highest 雷活動度 (thns, 0-4) or 竜巻発生確度 (trns, 0-2) in the (2r+1)^2 block around (px, py). None when an
+    opaque pixel of the block is no legend colour: a placeholder or a changed legend must not read as "none"."""
+    palette = STORM_PALETTES[element]
+    levels = [_storm_level_of(rgba, palette, element) for rgba in tile_block(png, px, py, radius, f"{element} tile")]
+    if any(lv is None for lv in levels):
+        return None
+    return max((lv for lv in levels if lv is not None), default=0)
+
+
+def storm_point_frames(frames: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Of n3_frames' list, the frames read at the place: the newest observed one (basetime == validtime) and the
+    forecasts of that basetime, ascending. Older observed frames only feed the map."""
+    observed = [f for f in frames if f["basetime"] == f["validtime"]]
+    if not observed:
+        return []
+    base = observed[-1]["basetime"]
+    return [observed[-1], *(f for f in frames if f["basetime"] == base and f["validtime"] > base)]
+
+
+@dataclass(frozen=True)
+class StormNowcast:
+    """雷 or 竜巻 nowcast at the configured place. A level is None when its tile could not be read."""
+
+    basetime: str
+    now: int | None
+    max_next_hour: int | None
+    series: list[dict[str, Any]]
+    unread: int
+
+
+def storm_nowcast(basetime: str, frames: list[tuple[str, int | None]]) -> StormNowcast:
+    """frames: (validtime, level or None), ascending; the first is the observed frame at basetime."""
+    series: list[dict[str, Any]] = [{"time": parse_jma_time(v).isoformat(), "level": lv} for v, lv in frames]
+    now = next((lv for v, lv in frames if v == basetime), None)
+    known = [lv for v, lv in frames if v > basetime and lv is not None]
+    return StormNowcast(
+        basetime=basetime,
+        now=now,
+        max_next_hour=max(known) if known else None,
+        series=series,
+        unread=sum(1 for _v, lv in frames if lv is None),
     )
