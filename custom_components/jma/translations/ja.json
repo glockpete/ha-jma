@@ -122,6 +122,12 @@
       "rain_outlook": {
         "name": "降水の見通し"
       },
+      "thunder_activity": {
+        "name": "雷活動度"
+      },
+      "tornado_potential": {
+        "name": "竜巻発生確度"
+      },
       "japan": {
         "name": "全国の天気"
       },

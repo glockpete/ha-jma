@@ -400,6 +400,27 @@ RASRF_AFTER: Final = timedelta(minutes=60)  # the nowcast already covers the fir
 HIMAWARI_FRAMES: Final = 12
 HIMAWARI_STEP_MIN: Final = 10
 LIDEN_FRAMES: Final = 12  # 5-min steps: the last hour
+# 雷活動度 (thns) and 竜巻発生確度 (trns) read at the configured place. JMA's map serves both on even zooms up to 8 only
+# (see layers_attribute), so the point reading uses the z8 tile. A z8 pixel is about 0.5 km at Tokyo's latitude.
+STORM_ZOOM: Final = 8
+STORM_RADIUS: Final = 1  # the 3x3 block around the place, about 1.5 km across
+# Legend colours -> level, as ha-jma-card's 雷 legend draws them and tsukumot/ha_jma_pinpoint_weather 0.5.0 reads
+# them. Transparent = 0. Not yet checked against a live tile: JMA does not answer the sandbox these were written in,
+# so an opaque colour that is not near any of them is logged once at INFO and makes that frame unread, never 0.
+THUNDER_PALETTE: Final[dict[tuple[int, int, int], int]] = {
+    (255, 245, 0): 1,  # #fff500 活動度1 雷可能性あり
+    (255, 170, 0): 2,  # #ffaa00 活動度2 雷あり
+    (255, 40, 0): 3,  # #ff2800 活動度3 やや激しい雷
+    (200, 0, 255): 4,  # #c800ff 活動度4 激しい雷
+}
+TORNADO_PALETTE: Final[dict[tuple[int, int, int], int]] = {
+    (250, 245, 0): 1,  # #faf500 発生確度1
+    (255, 40, 0): 2,  # #ff2800 発生確度2
+}
+# Most tiles read per element and poll: the newest observed frame plus its forecasts (+10..+60 min, six today).
+STORM_MAX_FRAMES: Final = 8
+# The observed frame is the sensors' state: one older than this (JMA moves every 10 min) fails rather than stand as "now".
+STORM_MAX_AGE: Final = timedelta(minutes=30)
 # キキクル legend colours (legend SVGs) -> level. Transparent = 0.
 KIKIKURU_PALETTE: Final[dict[tuple[int, int, int], int]] = {
     (255, 255, 255): 1,  # #ffffff 今後の情報等に留意

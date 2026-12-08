@@ -16,6 +16,7 @@ from custom_components.jma.const import (
     DOMAIN,
     KIKIKURU_ELEMENTS,
     NOWCAST_ZOOM,
+    STORM_ZOOM,
     URL_AMEDAS_LATEST,
     URL_AMEDAS_POINT,
     URL_AMEDAS_TABLE,
@@ -32,6 +33,8 @@ from custom_components.jma.const import (
     URL_RASRF_TIMES,
     URL_RISK_TILE,
     URL_RISK_TIMES,
+    URL_THNS_TILE,
+    URL_TRNS_TILE,
     URL_TYPHOON_FORECAST,
     URL_TYPHOON_SPECS,
     URL_TYPHOON_TARGET,
@@ -43,7 +46,7 @@ from custom_components.jma.const import (
     URL_WBGT,
     URL_XML_EXTRA,
 )
-from custom_components.jma.parse_layers import rasrf_frames, risk_frames
+from custom_components.jma.parse_layers import n3_frames, rasrf_frames, risk_frames, storm_point_frames
 from custom_components.jma.parse_nowcast import frame_lists, tile_for
 from custom_components.jma.parse_quake import QuakePlace
 
@@ -74,6 +77,8 @@ QUAKE_PLACE = QuakePlace("東京都", ENTRY_DATA["area_name"])
 # The tile and the pixel of the tests' place at zoom 10 (the tile is the one of
 # tests/fixtures/tile_hrpns_z10_909_403.png).
 TILE_X, TILE_Y, TILE_PX, TILE_PY = tile_for(LAT, LON, NOWCAST_ZOOM)
+# The same at zoom 8, the 雷活動度 / 竜巻発生確度 tiles.
+STORM_X, STORM_Y, STORM_PX, STORM_PY = tile_for(LAT, LON, STORM_ZOOM)
 NOW = "2026-09-26T04:12:00+00:00"  # a moment after the newest AMeDAS sample file
 
 
@@ -150,7 +155,12 @@ def mock_typhoon_wbgt_and_layers(aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.get(URL_TYPHOON_FORECAST.format(tc="TC2632"), json=load_json("typhoon_TC2632_forecast.json"))
     aioclient_mock.get(URL_TYPHOON_SPECS.format(tc="TC2632"), json=load_json("typhoon_TC2632_specs.json"))
     aioclient_mock.get(URL_WBGT.format(pref="tokyo"), text=load_text("wbgt_yohou_tokyo.csv"))
-    aioclient_mock.get(URL_NOWC_TIMES.format(n="N3"), json=load_json("targetTimes_N3_b.json"))
+    n3 = load_json("targetTimes_N3_b.json")
+    aioclient_mock.get(URL_NOWC_TIMES.format(n="N3"), json=n3)
+    calm = load_bytes("tile_risk_transparent_z10.png")  # no coloured pixel: no thunder, no tornado
+    for element, template in (("thns", URL_THNS_TILE), ("trns", URL_TRNS_TILE)):
+        for frame in storm_point_frames(n3_frames(n3, element)):
+            aioclient_mock.get(template.format(z=STORM_ZOOM, x=STORM_X, y=STORM_Y, **frame), content=calm)
     aioclient_mock.get(URL_HIMAWARI_TIMES, json=load_json("himawari_targetTimes_jp.json"))
     risk = load_json("risk_targetTimes.json")
     aioclient_mock.get(URL_RISK_TIMES, json=risk)

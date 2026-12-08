@@ -48,6 +48,9 @@ from .const import (
     NOWCAST_ZOOM,
     RASRF_MAX_FRAMES,
     STALE_FACTOR,
+    STORM_MAX_AGE,
+    STORM_MAX_FRAMES,
+    STORM_ZOOM,
     TILE_MAX_INFLIGHT,
     TYPHOON_MAX_STORMS,
     URL_AMEDAS_LATEST,
@@ -65,6 +68,8 @@ from .const import (
     URL_RASRF_TIMES,
     URL_RISK_TILE,
     URL_RISK_TIMES,
+    URL_THNS_TILE,
+    URL_TRNS_TILE,
     URL_TYPHOON_FORECAST,
     URL_TYPHOON_SPECS,
     URL_TYPHOON_TARGET,
@@ -107,6 +112,7 @@ from .parse_layers import (
     Kikikuru,
     LastGood,
     RainOutlook,
+    StormNowcast,
     himawari_frames,
     kikikuru_level_at,
     layers_attribute,
@@ -115,6 +121,9 @@ from .parse_layers import (
     rain_outlook,
     rasrf_frames,
     risk_frames,
+    storm_level_at,
+    storm_nowcast,
+    storm_point_frames,
 )
 from .parse_nowcast import (
     RainArming,
@@ -122,6 +131,7 @@ from .parse_nowcast import (
     WetHold,
     band_at,
     frame_lists,
+    parse_jma_time,
     rain_series,
     tile_for,
 )
@@ -925,6 +935,9 @@ class LayersState:
     layers: dict[str, dict[str, Any]]
     kikikuru: Kikikuru | None
     rain_outlook: RainOutlook | None
+    # 雷活動度 (thns) and 竜巻発生確度 (trns) at the configured place
+    thunder: StormNowcast | None = None
+    tornado: StormNowcast | None = None
 
 
 def _n3_layers(data: Any) -> dict[str, list[dict[str, str]]]:
@@ -933,8 +946,11 @@ def _n3_layers(data: Any) -> dict[str, list[dict[str, str]]]:
             "liden": liden_frames(data)}
 
 
+STORM_TILES: dict[str, str] = {"thns": URL_THNS_TILE, "trns": URL_TRNS_TILE}
+
+
 class LayersCoordinator(_JmaCoordinator[LayersState]):
-    """Frame lists for the map layers + キキクル and rasrf read at the configured place.
+    """Frame lists for the map layers + キキクル, rasrf, 雷活動度 and 竜巻発生確度 read at the configured place.
 
     Four lists are fetched together; each keeps its own last good value (LastGood), so one
     failing list never drops the others. Only when none is usable does the poll fail.
@@ -954,10 +970,13 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         self.sources: dict[str, LastGood[Any]] = {k: LastGood(max_age) for k in self.SOURCES}
         self._kikikuru: LastGood[Kikikuru] = LastGood(max_age)
         self._rain: LastGood[RainOutlook] = LastGood(max_age)
+        self._storm: dict[str, LastGood[StormNowcast]] = {e: LastGood(max_age) for e in STORM_TILES}
         self._tile = tile_for(cfg.latitude, cfg.longitude, LAYERS_ZOOM)
+        self._storm_tile = tile_for(cfg.latitude, cfg.longitude, STORM_ZOOM)
         # Decoded readings per tile; a tile for a given frame never changes.
         self._risk_levels: dict[tuple[str, str, str, str], int] = {}
         self._rasrf_bands: dict[tuple[str, str, str], int] = {}
+        self._storm_levels: dict[tuple[str, str, str], int] = {}
 
     async def _source(self, key: str, now: datetime) -> None:
         url, parse = self.SOURCES[key]
@@ -1013,12 +1032,11 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         return self._rasrf_bands[key]
 
     async def _read_rain(self, rasrf: tuple[str, list[dict[str, str]]] | None,
-                         listed_at: datetime | None) -> None:
+                         listed_at: datetime | None, sem: asyncio.Semaphore) -> None:
         if not rasrf or listed_at is None:
             return
         basetime, frames = rasrf
         frames = _first(frames, RASRF_MAX_FRAMES, "rasrf frames")
-        sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)
         try:
             bands = await asyncio.gather(*(self._rasrf_band(f, sem) for f in frames))
         except PAYLOAD_ERRORS as err:  # the rain outlook fails alone
@@ -1033,6 +1051,58 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         self._rain.ok(
             rain_outlook(basetime, [(f["validtime"], b) for f, b in zip(frames, bands, strict=False)]), listed_at)
 
+    async def _storm_level(self, element: str, frame: dict[str, str], sem: asyncio.Semaphore) -> int | None:
+        """The level in one frame's tile, or None when it could not be read (404, HTTP error, odd tile, a colour not
+        in the legend). Only a reading is cached, never a failure: the next poll asks for that tile again."""
+        key = (element, frame["basetime"], frame["validtime"])
+        if key not in self._storm_levels:
+            x, y, px, py = self._storm_tile
+            try:
+                png = await _limited(sem, self.api.get_bytes, STORM_TILES[element].format(
+                    basetime=frame["basetime"], validtime=frame["validtime"], z=STORM_ZOOM, x=x, y=y))
+                if png is None:
+                    return None  # not on the CDN yet
+                level = await self.hass.async_add_executor_job(storm_level_at, png, px, py, element)
+            except PAYLOAD_ERRORS as err:
+                _LOGGER.debug("%s tile %s: %s", element, frame["validtime"], err)
+                return None
+            if level is None:
+                return None
+            self._storm_levels[key] = level
+        return self._storm_levels[key]
+
+    async def _read_storm(self, n3: dict[str, list[dict[str, str]]] | None, listed_at: datetime | None,
+                          sem: asyncio.Semaphore) -> None:
+        """雷活動度 and 竜巻発生確度 at the place: the newest observed frame and its forecasts, each element alone. The
+        observed frame is the state: without it, or when it is older than STORM_MAX_AGE (a list that stopped moving),
+        the element fails rather than read "none now". A forecast frame that cannot be read only counts as unread."""
+        if not n3 or listed_at is None:
+            return
+        now = dt_util.utcnow()
+        wanted = {
+            element: _first(storm_point_frames(n3.get(element) or []), STORM_MAX_FRAMES, f"{element} frames")
+            for element in self._storm}
+        # The cache keeps every frame still listed, whether or not its element reads well this poll.
+        keep = {(e, f["basetime"], f["validtime"]) for e, frames in wanted.items() for f in frames}
+        self._storm_levels = {k: v for k, v in self._storm_levels.items() if k in keep}
+        for element, result in self._storm.items():
+            frames = wanted[element]
+            try:
+                if not frames:
+                    raise JmaParseError(f"no observed {element} frame")
+                base = frames[0]["basetime"]
+                if now - parse_jma_time(base) > STORM_MAX_AGE:
+                    raise JmaParseError(f"newest observed {element} frame {base} is older than {STORM_MAX_AGE}")
+                levels = await asyncio.gather(*(self._storm_level(element, f, sem) for f in frames))
+                if levels[0] is None:
+                    raise JmaParseError(f"{element} tile of the newest observed frame not readable yet")
+                reading = storm_nowcast(base, [(f["validtime"], lv) for f, lv in zip(frames, levels, strict=True)])
+            except PAYLOAD_ERRORS as err:  # this element fails alone
+                result.fail(err)
+                _LOGGER.debug("%s at the place: %s", element, err)
+                continue
+            result.ok(reading, listed_at)
+
     async def _fetch(self) -> LayersState:
         now = dt_util.utcnow()
         await asyncio.gather(*(self._source(k, now) for k in self.SOURCES))
@@ -1040,11 +1110,14 @@ class LayersCoordinator(_JmaCoordinator[LayersState]):
         if all(v is None for v in got.values()):
             raise JmaFetchError("layers: no frame list usable: " + "; ".join(
                 f"{k}: {s.last_error}" for k, s in self.sources.items()))
+        sem = asyncio.Semaphore(TILE_MAX_INFLIGHT)  # one budget for the poll's rasrf and storm tiles
         await asyncio.gather(
             self._read_kikikuru(got["risk"], self.sources["risk"].last_ok),
-            self._read_rain(got["rasrf"], self.sources["rasrf"].last_ok),
+            self._read_rain(got["rasrf"], self.sources["rasrf"].last_ok, sem),
+            self._read_storm(got["n3"], self.sources["n3"].last_ok, sem),
         )
-        return LayersState(layers_attribute(**got), self._kikikuru.get(now), self._rain.get(now))
+        return LayersState(layers_attribute(**got), self._kikikuru.get(now), self._rain.get(now),
+                           thunder=self._storm["thns"].get(now), tornado=self._storm["trns"].get(now))
 
 
 @dataclass

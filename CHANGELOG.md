@@ -12,6 +12,10 @@ and the project uses [semantic versioning](https://semver.org/).
   force for the municipality. The highest level, its names, its status and its codes are in the attributes, so
   automations no longer need a template over the warning-level sensor's `warnings` list. Eight advisory-only
   phenomena start disabled; thunderstorm is the exception.
+- **Thunder and tornado sensors:** `sensor.jma_<place>_thunder_activity` (雷活動度, 0 to 4) and
+  `sensor.jma_<place>_tornado_potential` (竜巻発生確度, 0 to 2) read JMA's thunder and tornado nowcasts at your home
+  location: the newest 10-minute analysis as the state, the next hour's forecast as `max_next_hour` and `series`. They
+  come from the nowcast file the map layers already fetch, plus up to 14 small tiles every 10 minutes.
 - **Home Assistant Marketplace:** `manifest.json` declares `categories` (`weather_alerts.forecasts`,
   `weather_alerts.public_warnings`) and `connectivity` (`cloud`), so the Marketplace can file and filter the
   integration.
