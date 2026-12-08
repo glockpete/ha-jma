@@ -122,6 +122,12 @@
       "rain_outlook": {
         "name": "Rain outlook"
       },
+      "thunder_activity": {
+        "name": "Thunder activity"
+      },
+      "tornado_potential": {
+        "name": "Tornado potential"
+      },
       "japan": {
         "name": "Japan"
       },
@@ -149,6 +155,118 @@
     "binary_sensor": {
       "feed_problem": {
         "name": "Feed problem"
+      },
+      "warning_rain": {
+        "name": "Heavy rain alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_landslide": {
+        "name": "Landslide alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_tide": {
+        "name": "Storm surge alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_wind": {
+        "name": "Wind alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_wind_snow": {
+        "name": "Snowstorm alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_snow": {
+        "name": "Heavy snow alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_wave": {
+        "name": "High wave alert",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_thunder": {
+        "name": "Thunderstorm advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_snow_melting": {
+        "name": "Snowmelt advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_fog": {
+        "name": "Dense fog advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_dry": {
+        "name": "Dry air advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_avalanche": {
+        "name": "Avalanche advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_cold": {
+        "name": "Low temperature advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_frost": {
+        "name": "Frost advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_ice_accretion": {
+        "name": "Icing advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
+      },
+      "warning_snow_accretion": {
+        "name": "Snow accretion advisory",
+        "state": {
+          "on": "In force",
+          "off": "None"
+        }
       }
     },
     "event": {

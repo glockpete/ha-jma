@@ -1,4 +1,5 @@
-"""binary_sensor.jma_<place>_feed_problem. On once any feed has been bad for 30 min."""
+"""binary_sensor.jma_<place>_feed_problem (on once any feed has been bad for 30 min), and one binary sensor per warning
+phenomenon (on while any warning or advisory of it is in force for the area)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -21,11 +23,15 @@ from .const import (
     HEALTH_NOWCAST_MAX_AGE,
     HEALTH_QUAKE_MAX_DOWN,
     HEALTH_VOLCANO_MAX_AGE,
+    JMA_ATTRIBUTION,
+    PHENOMENA,
+    WARNING_SENSORS_ENABLED,
 )
-from .coordinator import JmaConfigEntry, JmaRuntime
+from .coordinator import JmaConfigEntry, JmaRuntime, WarningsCoordinator
 from .entity import JmaEntity
 from .health import HealthTracker
 from .parse_nowcast import parse_jma_time
+from .parse_warnings import Warning as AreaWarning
 
 PARALLEL_UPDATES = 0
 WARNINGS_MAX_SILENCE = timedelta(minutes=10)
@@ -35,7 +41,9 @@ XML_MAX_SILENCE = timedelta(minutes=30)
 async def async_setup_entry(
     hass: HomeAssistant, entry: JmaConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities([FeedProblem(entry)])
+    entities: list[BinarySensorEntity] = [FeedProblem(entry)]
+    entities += [PhenomenonWarning(entry, phenomenon) for phenomenon in PHENOMENA]
+    async_add_entities(entities)
 
 
 def silent_station(rt: JmaRuntime, now: datetime) -> tuple[str, str, datetime] | None:
@@ -190,3 +198,47 @@ class FeedProblem(JmaEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self._state
+
+
+class PhenomenonWarning(JmaEntity, CoordinatorEntity[WarningsCoordinator], BinarySensorEntity):
+    """On while a warning or advisory of one phenomenon (大雨, 暴風, 雷 ...) is in force for the area, at any level from
+    advisory (2) up. Unknown when the warnings file does not hold the area: off would say "nothing in force"."""
+
+    # No device class: SAFETY would show "Safe" when nothing is in force, which a warnings feed cannot promise, and
+    # "Unsafe" for a frost advisory. The states are translated instead (In force / None, 発表中 / なし).
+    _attr_attribution = JMA_ATTRIBUTION
+
+    def __init__(self, entry: JmaConfigEntry, phenomenon: str) -> None:
+        JmaEntity.__init__(self, entry, f"warning_{phenomenon}")
+        CoordinatorEntity.__init__(self, entry.runtime_data.warnings)
+        self._phenomenon = phenomenon
+        # Phenomena that can reach warning level (and 雷) start enabled; the advisory-only ones are a click away.
+        self._attr_entity_registry_enabled_default = phenomenon in WARNING_SENSORS_ENABLED
+
+    def _in_force(self) -> list[AreaWarning]:
+        d = self.coordinator.data
+        return [w for w in d.area.warnings if w.phenomenon == self._phenomenon] if d else []
+
+    @property
+    def is_on(self) -> bool | None:
+        d = self.coordinator.data
+        if d is None or d.area.area_missing:
+            return None
+        return bool(self._in_force())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        d = self.coordinator.data
+        if d is not None and d.area.area_missing:
+            # Nothing is known for the area: level 0 would read as "nothing in force", as the state avoids.
+            return {"level": None, "name_ja": None, "name_en": None, "status": None, "codes": [],
+                    "area_missing": True}
+        in_force = self._in_force()
+        top = max(in_force, key=lambda w: w.level) if in_force else None
+        return {
+            "level": top.level if top else 0,
+            "name_ja": top.name_ja if top else None,
+            "name_en": top.name_en if top else None,
+            "status": top.status if top else None,
+            "codes": [w.code for w in in_force],
+        }

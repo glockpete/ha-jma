@@ -63,7 +63,7 @@ rules:
     comment: One service device per config entry, made at setup; no devices appear later.
   entity-category: done  # binary_sensor.py feed_problem is EntityCategory.DIAGNOSTIC
   entity-device-class: done  # timestamp, enum, precipitation_intensity, problem where one fits
-  entity-disabled-by-default: done  # sensor.py radar_frames and japan are off by default
+  entity-disabled-by-default: done  # sensor.py radar_frames and japan, and binary_sensor.py's advisory-only warning sensors (thunder excepted), are off by default
   entity-translations: done  # translations/en.json + ja.json entity names; translation_key on every entity
   exception-translations: done  # translations exceptions.*: jma_unreachable and the three simulate errors
   icon-translations: done  # icons.json: state and range icons, the simulate action icon

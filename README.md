@@ -106,6 +106,8 @@ listed in [Data sources and attribution](#data-sources-and-attribution). You nee
   is issued, raised, lowered or cleared.
 - **Rain.** The heaviest rain expected at your home in the next hour (5-minute nowcast), the rain outlook for the
   hours after that, and the キキクル risk level (JMA's landslide, flood and inundation risk map).
+- **Thunder and tornadoes.** JMA's thunder activity (雷活動度, 0 to 4) and tornado potential (竜巻発生確度, 0 to 2)
+  at your home, now and for the next hour.
 - **Map layers.** Frame lists for rain radar and other JMA map layers, for map cards on a dashboard.
 - **Dashboard card.** [JMA Weather Card (Unofficial)](https://github.com/glockpete/ha-jma-card) shows the forecast,
   warnings, rain in the next hour, the radar loop, earthquakes, tsunami, typhoons and heat in one card. It is a
@@ -491,6 +493,7 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 |---|---|
 | `weather.jma_<place>` | Current conditions from the two AMeDAS stations and the rain nowcast. A daily forecast from JMA's forecast file, with JMA's weekly file for the later days. An hourly forecast from Open-Meteo (JMA's MSM model). |
 | `sensor.jma_<place>_warning_level` | The highest warning level in force for the municipality: 0 when nothing is in force, otherwise 2 to 5. The warnings themselves are in the attributes. The state is `unknown` when JMA's warnings file has no row for the municipality (the attribute `area_missing` is then `true`), because 0 would read as "nothing in force". |
+| `binary_sensor.jma_<place>_<phenomenon>_alert` and `_advisory` | One per phenomenon, 16 in all. `_alert` for the seven that can reach warning level: `heavy_rain`, `landslide`, `storm_surge`, `wind`, `snowstorm`, `heavy_snow`, `high_wave`. It is on while a warning or an advisory of that phenomenon is in force. `_advisory` for the nine that only ever have an advisory: `thunderstorm`, `snowmelt`, `dense_fog`, `dry_air`, `avalanche`, `low_temperature`, `frost`, `icing`, `snow_accretion`. The state shows as *In force* or *None* (発表中 / なし). The attributes give the highest `level` in force (0, or 2 to 5), its `name_ja`, `name_en` and `status`, and every code in force (`codes`). The state is `unknown`, with `level` null and `area_missing` true, when JMA's warnings file has no row for the municipality. Of the advisory-only sensors, only thunderstorm starts enabled. Entity ids are always the English names, for example `binary_sensor.jma_<place>_heavy_rain_alert`. In an automation, trigger on `from: "off"` `to: "on"`: after a restart or a long outage the sensor passes through `unavailable`, and a plain `to: "on"` would fire again. |
 | `sensor.jma_<place>_warning_outlook` | The highest warning level that JMA's 3-hourly risk outlook expects for the municipality. |
 | `sensor.jma_<place>_overview` | JMA's text overview of the weather for the office, in Japanese. |
 | `sensor.jma_<place>_japan` | The nationwide city forecast (22 offices) for today and tomorrow. Disabled by default (see [Disabled and diagnostic entities](#disabled-and-diagnostic-entities)). |
@@ -502,6 +505,8 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 | `sensor.jma_<place>_rain_next_hour` | The heaviest rain expected at your home location in the next 60 minutes, in mm/h, from the nowcast. The value is the upper bound of the nowcast's rain band. |
 | `sensor.jma_<place>_rain_outlook` | The heaviest rain expected at your home location after the nowcast hour, in mm/h. |
 | `sensor.jma_<place>_kikikuru` | The キキクル risk level at your home location, 0 to 5: the highest of the landslide, flood and inundation levels. |
+| `sensor.jma_<place>_thunder_activity` | JMA's thunder activity (雷活動度) at your home location in the newest 10-minute analysis, 0 to 4: 1 lightning possible, 2 lightning, 3 fairly heavy, 4 heavy. `max_next_hour` is the highest level the nowcast forecasts for the next 60 minutes, `series` lists each 10-minute frame, and `unread` counts forecast frames that could not be read (not yet published, an error, or a colour outside JMA's legend); while it is above 0, `max_next_hour` is a lower bound. The sensor is unavailable when the newest analysis cannot be read or is more than 30 minutes old. |
+| `sensor.jma_<place>_tornado_potential` | JMA's tornado potential (竜巻発生確度) at your home location in the newest 10-minute analysis, 0 to 2. These are JMA's two steps of hazardous wind potential (tornadoes and other violent gusts): 1 is the lower, 2 the higher. The state is a step, not a percentage. Same attributes as the thunder sensor. |
 | `sensor.jma_<place>_radar_frames` | Frame lists and tile addresses for rain radar map cards, and for other layers: thunder and tornado nowcasts, lightning strikes, キキクル, the rain outlook, the Himawari satellite image and the hazard-map flood layer. JMA's frame lists send no CORS header, so a browser cannot read them directly; Home Assistant relays them. Disabled by default (see [Disabled and diagnostic entities](#disabled-and-diagnostic-entities)). |
 
 ### Storms and heat
@@ -584,6 +589,8 @@ alerts event entity stays available, because some of its events come from the po
 - **`sensor.jma_<place>_radar_frames` and `sensor.jma_<place>_japan` are disabled by default.** The first holds
   frame lists for map cards. The second holds 22 cities in one attribute. A place you add is created without them.
   A place you added before keeps them as they were.
+- **Eight of the `_advisory` binary sensors are disabled by default:** snowmelt, dense fog, dry air, avalanche, low
+  temperature, frost, icing and snow accretion. `thunderstorm_advisory` starts enabled.
 
 To enable one of them:
 
@@ -731,7 +738,7 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 | Warnings (JMA) | 60 seconds | `INTERVAL_WARNINGS` |
 | Cross-check of the warnings against JMA's XML feed | 5 minutes | `INTERVAL_XML` |
 | Rain nowcast (JMA tiles) | 5 minutes | `INTERVAL_NOWCAST` |
-| Map-layer frame lists, キキクル, rain outlook (JMA) | 5 minutes | `INTERVAL_LAYERS` |
+| Map-layer frame lists, キキクル, rain outlook, thunder activity and tornado potential (JMA) | 5 minutes | `INTERVAL_LAYERS` |
 | Forecast and overview (JMA) | 10 minutes | `INTERVAL_FORECAST` |
 | AMeDAS observations (JMA) | 10 minutes | `INTERVAL_AMEDAS` |
 | Warning outlook (JMA) | 10 minutes | `INTERVAL_TIMELINE` |
@@ -1102,4 +1109,5 @@ MIT, see [LICENSE](LICENSE). The data the integration reads belongs to the servi
 their terms.
 
 Acknowledgement: some of the rain-tile palette colours were taken from the public project
-[yucjk0120/jma_nowcast_dashboard](https://github.com/yucjk0120/jma_nowcast_dashboard).
+[yucjk0120/jma_nowcast_dashboard](https://github.com/yucjk0120/jma_nowcast_dashboard). The thunder and tornado
+legend colours follow [tsukumot/ha_jma_pinpoint_weather](https://github.com/tsukumot/ha_jma_pinpoint_weather) (MIT).

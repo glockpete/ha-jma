@@ -1,5 +1,6 @@
 """Sensors: warning level + outlook, rain next hour + outlook, radar frames (+ map layers),
-overview, last earthquake, typhoon, volcano, WBGT, キキクル at the configured place, nationwide city forecast."""
+overview, last earthquake, typhoon, volcano, WBGT, キキクル, 雷活動度 and 竜巻発生確度 at the configured place, nationwide city
+forecast."""
 
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ from .coordinator import (
 from .entity import JmaEntity
 from .parse_heat_alert import grades
 from .parse_japan import JapanForecast
-from .parse_layers import layers_attribute
+from .parse_layers import StormNowcast, layers_attribute
 from .parse_nowcast import parse_jma_time
 from .parse_timeline import WarningOutlook
 from .parse_tsunami import CONDITION_EN
@@ -73,6 +74,8 @@ async def async_setup_entry(
         VolcanoSensor(entry),
         KikikuruSensor(entry),
         RainOutlookSensor(entry),
+        ThunderActivitySensor(entry),
+        TornadoPotentialSensor(entry),
         JapanSensor(entry),
     ]
     async_add_entities(sensors)
@@ -445,6 +448,55 @@ class RainOutlookSensor(_CoordSensor[LayersState]):
             return {}
         r = d.rain_outlook
         return {"series": r.series, "first_rain": r.first_rain, "basetime": r.basetime}
+
+
+class _StormSensor(_CoordSensor[LayersState]):
+    """A storm nowcast at the configured place, newest observed frame; the next hour's forecast frames go in the
+    attributes."""
+
+    _unrecorded_attributes = frozenset({"series"})
+
+    def _reading(self) -> StormNowcast | None:
+        raise NotImplementedError
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._reading() is not None
+
+    @property
+    def native_value(self) -> int | None:
+        r = self._reading()
+        return r.now if r else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        r = self._reading()
+        if r is None:
+            return {}
+        # max_next_hour is a lower bound while `unread` frames could not be read
+        return {"max_next_hour": r.max_next_hour, "series": r.series, "basetime": r.basetime, "unread": r.unread}
+
+
+class ThunderActivitySensor(_StormSensor):
+    """雷活動度 at the configured place: 0 (none) to 4 (激しい雷)."""
+
+    def __init__(self, entry: JmaConfigEntry) -> None:
+        super().__init__(entry, "thunder_activity", entry.runtime_data.layers)
+
+    def _reading(self) -> StormNowcast | None:
+        d = self.coordinator.data
+        return d.thunder if d else None
+
+
+class TornadoPotentialSensor(_StormSensor):
+    """竜巻発生確度 at the configured place: 0 (none) to 2."""
+
+    def __init__(self, entry: JmaConfigEntry) -> None:
+        super().__init__(entry, "tornado_potential", entry.runtime_data.layers)
+
+    def _reading(self) -> StormNowcast | None:
+        d = self.coordinator.data
+        return d.tornado if d else None
 
 
 class JapanSensor(_CoordSensor[JapanForecast]):
