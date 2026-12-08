@@ -73,6 +73,56 @@
       "alerts": {
         "default": "mdi:bullhorn"
       }
+    },
+    "binary_sensor": {
+      "warning_rain": {
+        "default": "mdi:weather-pouring"
+      },
+      "warning_landslide": {
+        "default": "mdi:landslide"
+      },
+      "warning_tide": {
+        "default": "mdi:waves-arrow-up"
+      },
+      "warning_wind": {
+        "default": "mdi:weather-windy"
+      },
+      "warning_wind_snow": {
+        "default": "mdi:weather-snowy-heavy"
+      },
+      "warning_snow": {
+        "default": "mdi:snowflake-alert"
+      },
+      "warning_wave": {
+        "default": "mdi:waves"
+      },
+      "warning_thunder": {
+        "default": "mdi:weather-lightning"
+      },
+      "warning_snow_melting": {
+        "default": "mdi:snowflake-melt"
+      },
+      "warning_fog": {
+        "default": "mdi:weather-fog"
+      },
+      "warning_dry": {
+        "default": "mdi:water-off"
+      },
+      "warning_avalanche": {
+        "default": "mdi:slope-downhill"
+      },
+      "warning_cold": {
+        "default": "mdi:snowflake-thermometer"
+      },
+      "warning_frost": {
+        "default": "mdi:snowflake"
+      },
+      "warning_ice_accretion": {
+        "default": "mdi:snowflake-variant"
+      },
+      "warning_snow_accretion": {
+        "default": "mdi:transmission-tower"
+      }
     }
   },
   "services": {

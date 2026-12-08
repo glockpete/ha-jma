@@ -270,6 +270,9 @@ PHENOMENA: Final[dict[str, tuple[str, str, bool]]] = {
     "ice_accretion": ("着氷", "icing", False),
     "snow_accretion": ("着雪", "snow accretion", False),
 }
+# The per-phenomenon binary sensors enabled by default: every phenomenon with a warning (level 3+) code, and 雷.
+WARNING_SENSORS_ENABLED: Final = frozenset(
+    {p for p, lv in WARNING_CODES.values() if lv >= 3} | {"thunder"})
 # Names that do not follow stem + kind.
 NAME_OVERRIDES_JA: Final[dict[tuple[str, int], str]] = {
     ("wind", 2): "強風注意報",
