@@ -1,4 +1,5 @@
-pytest-homeassistant==2026.12.0
+# The harness mocks Bluetooth recovery on Linux. Use its matching dependency pins.
+pytest-homeassistant[bluetooth]==2026.12.0
 pytest-cov==7.1.0
 coverage-threshold==0.6.2
 mypy==2.4.1
