@@ -114,6 +114,9 @@ class QuakeClient(_WarnLimited):
         self.down_since: datetime | None = dt_util.utcnow()
         self.last_message: datetime | None = None
         self.last_quake: Quake | None = None
+        # A late subscriber catches up only on the connection it joined. The hub owns every reconnect.
+        self._catch_up_ended = False
+        self._history_replayed = False
         # Injectable for tests; looked up at call time, so a patch of the module's asyncio.sleep works.
         self._retry_sleep: Callable[[float], Any] = lambda seconds: asyncio.sleep(seconds)  # the catch-up's retry
         self._init_warn_limited()
@@ -122,6 +125,8 @@ class QuakeClient(_WarnLimited):
     def connection_changed(self, connected: bool, down_since: datetime | None) -> None:
         """The hub's connection state; the sensors look again."""
         self.connected = connected
+        if not connected:
+            self._catch_up_ended = True
         self.down_since = down_since
         self._on_quake()
 
@@ -135,6 +140,8 @@ class QuakeClient(_WarnLimited):
             if msg.get("test") is True:
                 return
             parsed = parse_551(msg, self.place)
+            if backfill and (parsed is None or parsed.time is None):
+                return  # cannot age this replay, and it must not consume the id of a later valid report
             if parsed and parsed.time and (parsed.time - now).total_seconds() > EEW_FUTURE_TOLERANCE_S:
                 # The same guard as for an EEW: a quake "from the future" would become last_quake and make every
                 # real quake after it look older. Not remembered, so it counts when the clock is right again.
@@ -210,6 +217,7 @@ class QuakeClient(_WarnLimited):
 
     def replay_history(self, items: Any, now: datetime) -> None:
         """The quake / EEW history (oldest last, as P2P lists it), through this entry's trackers."""
+        self._history_replayed = True
         for msg in reversed(items if isinstance(items, list) else []):
             self._safe_handle(msg, now, backfill=True)
 
@@ -220,11 +228,22 @@ class QuakeClient(_WarnLimited):
         except Exception:  # noqa: BLE001 - third-party payloads, any shape
             _LOGGER.warning("P2P tsunami replay skipped (unexpected shape)", exc_info=True)
 
+    def _needs_history(self) -> bool:
+        """A disconnect or a hub replay can end the catch-up during either await."""
+        return not self._catch_up_ended and not self._history_replayed
+
     async def _backfill_quakes(self) -> None:
-        """Fetch the history for this entry alone (the catch-up) and replay it."""
-        items = await _fetch_history(self._api, self._warn_limited)
-        if items is not None:
-            self.replay_history(items, dt_util.now())
+        """Catch up this entry unless the hub takes over first."""
+        while self._needs_history():
+            items = await _fetch_history(self._api, self._warn_limited)
+            if not self._needs_history():
+                return
+            if items is not None:
+                self.replay_history(items, dt_util.now())
+                return
+            if not self.connected:
+                return
+            await self._retry_sleep(HISTORY_RETRY_S)
 
     async def _replay_tsunami_list(self) -> bool:
         """Fetch the tsunami list for this entry alone and replay it. Only a LIST answer counts (an empty one too);
@@ -232,21 +251,20 @@ class QuakeClient(_WarnLimited):
         bulletins = await _fetch_tsunami_list(self._api)
         if bulletins is None:
             return False
-        self.replay_tsunami(bulletins, dt_util.now())
+        if not self._catch_up_ended and not self.tsunami.replayed:
+            self.replay_tsunami(bulletins, dt_util.now())
         return True
 
     async def catch_up(self) -> None:
         """Subscribed while the connection was up: what the hub replayed when it connected is fetched for this entry.
-        The tsunami list is asked for again every TSUNAMI_RETRY_S until it answers (as the hub does for a connection),
-        or a replay by the hub got there first; the catch-up ends with the entry (async_subscribe's release)."""
+        Retry each feed independently until it answers or the hub takes over."""
         await asyncio.gather(self._backfill_quakes(), self._catch_up_tsunami())
 
     async def _catch_up_tsunami(self) -> None:
-        started_connected = self.connected
-        while not await self._replay_tsunami_list():
-            await self._retry_sleep(TSUNAMI_RETRY_S)
-            if self.tsunami.replayed or (started_connected and not self.connected):
+        while not self._catch_up_ended and not self.tsunami.replayed:
+            if await self._replay_tsunami_list():
                 return
+            await self._retry_sleep(TSUNAMI_RETRY_S)
 
 
 async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> list[Any] | None:
@@ -259,8 +277,10 @@ async def _fetch_history(api: JmaApi, warn: Callable[..., None]) -> list[Any] | 
     except Exception:  # noqa: BLE001 - a replay must never take the socket down
         warn("history", "P2P history replay failed", exc_info=True)
         return None
-    if not isinstance(items, list):
-        _LOGGER.debug("P2P history: not a list, ignored")
+    if not isinstance(items, list) or (items and not any(
+        isinstance(item, dict) and item.get("code") in (551, 556) for item in items
+    )):
+        _LOGGER.debug("P2P history: expected an empty list or quake / EEW messages")
         return None
     return items
 
@@ -351,12 +371,16 @@ class QuakeHub(_WarnLimited):
     async def _backfill_quakes(self) -> bool:
         """Replay the quake / EEW history to every entry. It runs beside the socket loop (a task of the connection):
         live frames are handled meanwhile, and nothing in here may end that task's connection."""
+        # A snapshot predating a subscription cannot satisfy that entry's catch-up. It might
+        # omit a live frame sent before the entry joined, even when the response arrives later.
+        subscribers = set(self.clients)
         items = await _fetch_history(self._api, self._warn_limited)
         if items is None:
             return False
         now = dt_util.now()
         for client in list(self.clients):
-            client.replay_history(items, now)
+            if client in subscribers:
+                client.replay_history(items, now)
         return True
 
     def _is_connected(self) -> bool:
@@ -380,12 +404,14 @@ class QuakeHub(_WarnLimited):
     async def _replay_tsunami_list(self) -> bool:
         """Ask for the tsunami list once and replay it to every entry. Only a LIST answer counts (an empty one too);
         returns True for one."""
+        subscribers = set(self.clients)
         bulletins = await _fetch_tsunami_list(self._api)
         if bulletins is None:
             return False
         now = dt_util.now()
         for client in list(self.clients):
-            client.replay_tsunami(bulletins, now)
+            if client in subscribers:
+                client.replay_tsunami(bulletins, now)
         return True  # it was a list; asking again would return the same shape
 
     async def _tsunami_retry(self) -> None:

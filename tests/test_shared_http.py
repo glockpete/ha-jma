@@ -7,6 +7,7 @@ import asyncio
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -18,6 +19,8 @@ from custom_components.jma.api import FRESH_S, SHARED_KEY, JmaApi, SharedHttp, a
 from custom_components.jma.const import (
     DOMAIN,
     URL_JAPAN_FORECAST,
+    URL_P2P_HISTORY,
+    URL_P2P_TSUNAMI,
     URL_TYPHOON_TARGET,
     URL_VOLCANO_LIST,
     URL_VOLCANO_WARNINGS,
@@ -47,6 +50,22 @@ async def test_an_etag_is_sent_back_and_a_304_returns_the_kept_body(hass: HomeAs
     headers = _sent(aioclient_mock)[0]
     assert headers["If-None-Match"] == '"abc"' and headers["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
     assert shared.not_modified == 1
+
+
+async def test_a_late_304_does_not_restore_an_evicted_body(monkeypatch) -> None:
+    monkeypatch.setattr(api_module, "CONDITIONAL_MAX", 1)
+    shared = SharedHttp()
+    shared.remember((URL, "None", True), '"old"', None, b"old")
+    session = MagicMock()
+
+    async def reply():
+        shared.remember(("other", "None", True), '"new"', None, b"newer")
+        return MagicMock(status=HTTPStatus.NOT_MODIFIED, headers={})
+
+    session.get.return_value.__aenter__.side_effect = reply
+    assert await JmaApi(session, shared).get_text(URL) == "old"
+    assert list(shared.validators) == [("other", "None", True)]
+    assert shared._validator_bytes == len(b"newer")
 
 
 async def test_last_modified_alone_is_enough(hass: HomeAssistant, aioclient_mock) -> None:
@@ -218,6 +237,20 @@ async def test_two_entries_ask_for_the_nationwide_files_once(tokyo: HomeAssistan
 
 
 # ---------------------------------------------------------------- review of 0.9.0
+
+@pytest.mark.parametrize("url", [URL_P2P_HISTORY, URL_P2P_TSUNAMI])
+async def test_a_quick_reconnect_reads_messages_published_since_the_last_connection(url: str) -> None:
+    shared = SharedHttp(now=lambda: 0.0)
+    shared.users = 2
+    api = _Slow(shared, b"[]")
+    assert await api.get_json(url) == []
+    api.answer = b'[{"id":"during-outage"}]'
+    assert await api.get_json(url) == [{"id": "during-outage"}]
+    assert api.calls == 2
+    # A late subscriber's request can also still be in flight when the socket reconnects.
+    await asyncio.gather(api.get_json(url), api.get_json(url))
+    assert api.calls == 4
+
 
 async def test_an_error_or_a_404_is_never_reused() -> None:
     """A 503 of JMA or a tile not on the CDN yet (404) is asked for again by the next entry, not served for 30 s."""

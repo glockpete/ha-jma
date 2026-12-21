@@ -19,7 +19,7 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
@@ -269,23 +269,34 @@ async def _reload(hass: HomeAssistant, entry: JmaConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool:
     runtime = entry.runtime_data
-    # Order matters: the event entity stops taking alerts, and the events it still holds are written before it is
-    # removed (a removed entity writes no state; its flush task is cancelled with it). The memory is frozen before the
-    # platforms go, because an alert decided after that reaches no entity and must not be written as announced (nor by
-    # a later delayed write of this Store over the reloaded entry's file).
-    drain = runtime.extra.get("alerts_drain")
-    if drain is not None:
-        await drain()
+    # The drain stops listening before its first await. Freeze first so an alert arriving while the
+    # existing queue drains cannot be saved as delivered and suppressed on the next setup.
+    deferred: list[tuple[str, dict[str, Any]]] = []
+
+    @callback
+    def hold(event_type: str, payload: dict[str, Any]) -> None:
+        deferred.append((event_type, payload))
+
     runtime.memory.freeze()
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unloaded:
-        # a reload inside the save delay must not forget an alert it has just sent
-        await runtime.memory.async_flush()
-    else:
-        runtime.memory.unfreeze()
-        reopen = runtime.extra.get("alerts_reopen")
-        if reopen is not None:  # the event entity stays: it takes alerts again
-            reopen()
+    stop_holding = None
+    unloaded = False
+    try:
+        drain = runtime.extra.get("alerts_drain")
+        if drain is not None:
+            # If the platforms stay loaded, the existing trackers have already consumed these events.
+            stop_holding = async_dispatcher_connect(hass, signal_alert(entry.entry_id), hold)
+            await drain()
+        unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        if unloaded:
+            await runtime.memory.async_flush()
+    finally:
+        if stop_holding is not None:
+            stop_holding()
+        if not unloaded:
+            reopen = runtime.extra.get("alerts_reopen")
+            if reopen is not None:
+                reopen(deferred)
+            runtime.memory.unfreeze()
     return unloaded
 
 

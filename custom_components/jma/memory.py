@@ -116,7 +116,7 @@ def _clean_volcano(value: Any) -> dict[str, Any]:
 
 
 def _clean_rain(value: Any) -> dict[str, Any]:
-    """{"armed": bool, "dry_since": ISO-8601 string with offset | None}; anything else drops."""
+    """Arming state, a dry spell timestamp and the optional radar point identifier."""
     if not isinstance(value, dict) or not isinstance(value.get("armed"), bool):
         return {}
     raw_dry = value.get("dry_since")
@@ -128,7 +128,10 @@ def _clean_rain(value: Any) -> dict[str, Any]:
             parsed = None
         if parsed is not None and parsed.tzinfo is not None:
             dry_since = raw_dry
-    return {"armed": value["armed"], "dry_since": dry_since}
+    state = {"armed": value["armed"], "dry_since": dry_since}
+    if isinstance(point := value.get("point"), str) and len(point) == 64:
+        state["point"] = point
+    return state
 
 
 class AlertMemory:

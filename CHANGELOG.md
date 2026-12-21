@@ -42,6 +42,18 @@ and the project uses [semantic versioning](https://semver.org/).
 - **Brand images:** `brand/dark_icon.png` and `brand/dark_icon@2x.png` were byte-for-byte copies of the icon. Home
   Assistant falls back to `icon.png` when they are missing, and hassfest warns about the duplicate.
 
+### Fixed
+
+- A missing municipality row can no longer clear an active warning or trigger a second alert when the row returns.
+  The warning level shows `unknown` and the feed-problem sensor tracks the gap.
+- A rapid earthquake socket reconnect asks for fresh history and tsunami information. A place joining an open
+  connection retries failed history requests until it catches up or the hub takes over.
+- Undated earthquake replays and undated replayed early-warning cancellations no longer affect live alerts.
+  The early-warning blueprint shows `M?` when a simulation omits magnitude.
+- Reloading during an alert burst no longer records undelivered alerts as sent. A failed unload delivers held alerts.
+- Rain alerts require a current observation. Moving to another radar pixel starts a new rain episode.
+- Invalid or empty hourly forecasts follow the normal last-good-data policy. Late HTTP 304 responses respect cache limits.
+
 ## 0.9.1 - alert polling, backfill retry, rain memory
 
 ### Fixed

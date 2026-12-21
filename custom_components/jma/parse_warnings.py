@@ -80,6 +80,17 @@ class AreaWarnings:
     # (they must not be listed as level-0 "active warnings" or announced as
     # warning_issued with new_level 0). Surfaced as the warning-level sensor's `unknown_codes`.
     unknown_codes: list[dict[str, Any]] = field(default_factory=list)
+    # A row for this municipality in one bulletin says nothing about a missing row in another.
+    reported_types: frozenset[str] = frozenset()
+    unconfirmed_phenomena: frozenset[str] = frozenset()
+
+    def missing_for(self, phenomenon: str | None = None) -> bool:
+        """An incomplete maximum need not make individual confirmed warnings unknown."""
+        if self.area_missing:
+            return True
+        if phenomenon is None:
+            return bool(self.unconfirmed_phenomena)
+        return phenomenon in self.unconfirmed_phenomena
 
 
 @dataclass(frozen=True)
@@ -113,7 +124,7 @@ def parse_area_warnings(records: Any, area: str) -> AreaWarnings:
     if not isinstance(records, list) or not records:
         raise JmaParseError("r8 warnings: expected a non-empty list of records")
     control_times: dict[str, str] = {}
-    found = False
+    reported_types: set[str] = set()
     by_code: dict[str, Warning] = {}
     latest_report: str | None = None
     # Headlines only from bulletins with something in force HERE: the newest record of the
@@ -135,11 +146,13 @@ def parse_area_warnings(records: Any, area: str) -> AreaWarnings:
             for item in record["warning"]["class20Items"]:
                 if item["areaCode"] != area:
                     continue
-                found = True
+                reported_types.add(dtc)
                 for kind in item["kinds"]:
                     status = kind.get("status")
                     code = kind.get("code")
-                    if isinstance(status, str) and status not in KNOWN_STATUSES:
+                    if not isinstance(status, str) or not status.strip():
+                        raise JmaParseError(f"r8 warnings: missing status in {dtc}")
+                    if status not in KNOWN_STATUSES:
                         _log_once(f"status:{status}", "r8 warnings: unknown status %r (code %r), "
                                   "treated as in force", status, code)
                     if not is_active(status) or code is None:
@@ -176,7 +189,8 @@ def parse_area_warnings(records: Any, area: str) -> AreaWarnings:
         headline=own[1] if own else None,
         report_time=latest_report,
         control_times=control_times,
-        area_missing=not found,
+        area_missing=not reported_types,
+        reported_types=frozenset(reported_types),
         headlines=headlines,
         unknown_codes=[unknown[k] for k in sorted(unknown)],
     )

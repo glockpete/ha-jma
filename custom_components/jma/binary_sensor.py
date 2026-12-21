@@ -79,6 +79,8 @@ def feed_conditions(rt: JmaRuntime, now: datetime) -> dict[str, str | None]:
     w = rt.warnings
     if w.last_ok is None or now - w.last_ok > WARNINGS_MAX_SILENCE:
         out["warnings"] = f"r8 warnings not fetched since {w.last_ok}: {clip_error(w.last_error)}"
+    elif w.data and w.data.area.missing_for():
+        out["warnings"] = "r8 warnings missing the municipality in one or more bulletins"
     elif w.data and w.data.stale:
         out["warnings"] = f"r8 JSON behind the XML feed for {', '.join(w.data.stale)}"
     elif w.xml_ok is None or now - w.xml_ok > XML_MAX_SILENCE:
@@ -222,15 +224,15 @@ class PhenomenonWarning(JmaEntity, CoordinatorEntity[WarningsCoordinator], Binar
     @property
     def is_on(self) -> bool | None:
         d = self.coordinator.data
-        if d is None or d.area.area_missing:
+        if d is None or d.area.missing_for(self._phenomenon):
             return None
         return bool(self._in_force())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self.coordinator.data
-        if d is not None and d.area.area_missing:
-            # Nothing is known for the area: level 0 would read as "nothing in force", as the state avoids.
+        if d is not None and d.area.missing_for(self._phenomenon):
+            # This phenomenon is unconfirmed. Other bulletins can still carry active warnings.
             return {"level": None, "name_ja": None, "name_en": None, "status": None, "codes": [],
                     "area_missing": True}
         in_force = self._in_force()

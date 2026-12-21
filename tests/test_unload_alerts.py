@@ -71,6 +71,27 @@ async def _after_the_delay(hass: HomeAssistant, freezer) -> None:
     await hass.async_block_till_done()
 
 
+async def test_a_frame_during_the_drain_is_not_marked_announced(
+        tokyo: HomeAssistant, aioclient_mock, entry, freezer, hass_storage) -> None:
+    msg = await _loaded(tokyo, aioclient_mock, entry, freezer)
+    rt = entry.runtime_data
+    drain = rt.extra["alerts_drain"]
+
+    async def drain_with_frame():
+        await drain()  # the event entity has stopped listening
+        rt.quake.handle(msg, dt_util.now())
+        assert rt.memory.tsunami["active"]
+
+    rt.extra["alerts_drain"] = drain_with_frame
+    assert await tokyo.config_entries.async_unload(entry.entry_id)
+    key = f"jma.{entry.entry_id}.alert_memory"
+    assert key not in hass_storage or hass_storage[key]["data"]["tsunami"] == {}
+    assert await tokyo.config_entries.async_setup(entry.entry_id)
+    entry.runtime_data.quake.handle(msg, dt_util.now())
+    await tokyo.async_block_till_done()
+    assert tokyo.states.get(EVENT).attributes.get("event_type") == "tsunami"
+
+
 async def test_w1_a_frame_between_the_entity_removal_and_the_flush_is_not_marked_announced(
         tokyo: HomeAssistant, aioclient_mock, entry, freezer, hass_storage) -> None:
     hass = tokyo
@@ -270,6 +291,21 @@ async def test_a_freeze_before_the_start_writes_nothing_when_the_start_ends(
     memory.unfreeze()  # the unload failed: the entry stays loaded and Home Assistant runs, so the data is written
     await _after_the_delay(hass, freezer)
     assert hass_storage[key]["data"]["heat"] == ["20260101"]
+
+
+async def test_a_failed_unload_delivers_the_alert_that_arrived_during_drain(
+        tokyo: HomeAssistant, aioclient_mock, entry, freezer) -> None:
+    msg = await _loaded(tokyo, aioclient_mock, entry, freezer)
+    rt = entry.runtime_data
+
+    async def keep_platforms(*_args):
+        rt.quake.handle(msg, dt_util.now())
+        return False
+
+    with patch.object(tokyo.config_entries, "async_unload_platforms", keep_platforms):
+        assert not await async_unload_entry(tokyo, entry)
+    await tokyo.async_block_till_done()
+    assert tokyo.states.get(EVENT).attributes.get("event_type") == "tsunami"
 
 
 async def test_a_failed_unload_unfreezes_the_memory(

@@ -24,7 +24,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import HTTP_MAX_BODY_BYTES, USER_AGENT
+from .const import HTTP_MAX_BODY_BYTES, URL_P2P_HISTORY, URL_P2P_TSUNAMI, USER_AGENT
 from .errors import JmaFetchError, JmaParseError, JmaUnreachableError
 
 # `total` covers the whole exchange, the body read included: a body that drips in cannot hold a poll for good.
@@ -122,6 +122,10 @@ class JmaApi:
 
     async def _get(self, url: str, params: Any = None, conditional: bool = False) -> tuple[int, bytes]:
         shared = self.shared
+        # A reconnect needs a snapshot taken after its socket opened. Even an in-flight request
+        # from the previous connection can predate a missed message. The hub already fans these out.
+        if url in (URL_P2P_HISTORY, URL_P2P_TSUNAMI):
+            return await self._request(url, params, False)
         if shared is None:
             return await self._request(url, params, conditional)
         key = _key(url, params, conditional)
@@ -174,8 +178,10 @@ class JmaApi:
                     self.shared.not_modified += 1
                     etag = resp.headers.get("ETag") or kept[0]
                     modified = resp.headers.get("Last-Modified") or kept[1]
-                    self.shared.validators[key] = (etag, modified, kept[2])
-                    self.shared.validators.move_to_end(key)
+                    # Another request may have evicted this body while the conditional GET was in flight.
+                    # Never resurrect it outside the cache limits or overwrite a newer representation.
+                    if self.shared.validators.get(key) is kept:
+                        self.shared.remember(key, etag, modified, kept[2])
                     return 200, kept[2]
                 if 300 <= resp.status < 400:
                     raise JmaFetchError(f"{url}: HTTP {resp.status} (a redirect is not followed)")

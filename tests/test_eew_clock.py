@@ -161,6 +161,14 @@ def test_live_cancellation_without_issue_time_emits_eew_cancelled() -> None:
     assert t.feed(_no_time(3, 50, 55), ISSUED) == []
 
 
+def test_undated_replayed_cancellation_cannot_silence_a_live_escalation() -> None:
+    tracker = EewTracker(QUAKE_PLACE.pref)
+    assert tracker.feed(_eew(1), ISSUED)
+    assert tracker.feed(_no_time(2, cancelled=True), ISSUED, backfill=True) == []
+    rising = tracker.feed(_eew(3, 50, 55), ISSUED + timedelta(seconds=5))
+    assert rising[0]["update"] and rising[0]["predicted_scale"] == 55
+
+
 def test_a_future_dated_cancellation_beyond_tolerance_is_dropped_with_a_warning(caplog) -> None:
     t = EewTracker(QUAKE_PLACE.pref)
     assert t.feed(_eew(1), ISSUED) != []

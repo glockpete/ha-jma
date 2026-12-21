@@ -12,7 +12,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
@@ -476,7 +476,14 @@ class WarningsCoordinator(AlertEmitter, _JmaCoordinator[WarningsState]):
         records = await self.api.get_json(URL_WARNINGS.format(office=self.cfg.office))
         area = parse_area_warnings(records, self.cfg.area)
         await self._check_xml(area)
+        if area.area_missing:
+            # Hold the first transient gap as usual. A persistent gap means unknown, never a clearance.
+            # Keep the last confirmed warnings and timestamps for the first complete poll after recovery.
+            if self.data is None or not self.data.area.area_missing:
+                self._hold_if_suspect(area)
+            return WarningsState(area, [], list(self._stale), self.xml_ok)
         self._hold_if_suspect(area)
+        current = area.warnings
         if self._prev is None:
             # First poll after a (re)start: nothing is diffed, but an L4/L5 already in force is
             # announced once as `warning_in_force` (an automation decides how loud).
@@ -486,8 +493,16 @@ class WarningsCoordinator(AlertEmitter, _JmaCoordinator[WarningsState]):
                 if c.new_level >= IN_FORCE_AT_START_MIN_LEVEL
             ]
         else:
-            changes = diff_warnings(self._prev, area.warnings)
-        self._prev = area.warnings
+            # Only the bulletin that reported a warning can confirm its end. Preserve its baseline
+            # through a missing row without hiding new alerts from the bulletins that did arrive.
+            confirmed = {w.phenomenon for w in current}
+            missing = [w for w in self._prev
+                       if w.data_type not in area.reported_types and w.phenomenon not in confirmed]
+            if missing:
+                area = replace(area, unconfirmed_phenomena=frozenset(w.phenomenon for w in missing))
+                current = [*current, *missing]
+            changes = diff_warnings(self._prev, current)
+        self._prev = current
         self._prev_control = dict(area.control_times)
         for change in changes:
             self._emit(change.event_type, self._payload(change, area))
@@ -514,7 +529,7 @@ class NowcastCoordinator(_JmaCoordinator[NowcastState]):
         self._tile = tile_for(cfg.latitude, cfg.longitude, NOWCAST_ZOOM)
         self._bands: dict[tuple[str, str], int | None] = {}
         self._save: Callable[[], None] = save or (lambda: None)
-        self._arming = RainArming(memory=memory)
+        self._arming = RainArming(memory=memory, point=self._tile)
         self._wet_hold = WetHold()
         # Set once the event entity exists: an episode judged on the first poll (before the
         # platforms are set up) would be disarmed with nobody listening, and never pushed.
