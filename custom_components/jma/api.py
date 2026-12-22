@@ -11,6 +11,7 @@ Two savings, both in SharedHttp (one per Home Assistant, ref-counted by the entr
   and while two or more entries share the layer, an answer is reused for FRESH_S. Every entry polls the nationwide
   files (targetTc.json, volcano/warning.json, volcano_list.json, 010000.json, extra.xml, the targetTimes_* lists,
   latest_time.txt, alert_*.csv), so a poll round asks for each once, whatever the number of places.
+- Tsunami catch-up shares only requests that are still queued and uses a single request budget across entries.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections import OrderedDict
+from asyncio import sleep
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -38,6 +40,9 @@ CONDITIONAL_MAX = 64  # answers kept for conditional GETs ...
 CONDITIONAL_MAX_BYTES = 16 * 1024 * 1024  # ... and their bytes together at most
 FRESH_MAX = 256  # answers kept for reuse at most (they go after FRESH_S anyway) ...
 FRESH_MAX_BYTES = 8 * 1024 * 1024  # ... and their bytes together at most
+# P2P's /jma budget is 10 requests per minute per IP. The hub and its entries share it.
+TSUNAMI_REQUEST_LIMIT = 10
+TSUNAMI_REQUEST_WINDOW_S = 60
 
 type _Key = tuple[str, str, bool]  # (url, parameters, conditional)
 
@@ -63,8 +68,21 @@ class SharedHttp:
         self.inflight: dict[_Key, asyncio.Future[tuple[int, bytes]]] = {}
         self.fresh: OrderedDict[_Key, tuple[float, int, bytes]] = OrderedDict()
         self._fresh_bytes = 0
+        self._tsunami_starts: deque[float] = deque()
         self.not_modified = 0  # 304 answers served from the kept body (diagnostics)
         self.joined = 0  # requests answered by another entry's request or answer (diagnostics)
+
+    async def wait_for_tsunami_slot(self) -> None:
+        """Let queued callers join, then reserve a request in the rolling window before sending."""
+        await sleep(0)
+        while True:
+            now = self._now()
+            while self._tsunami_starts and now - self._tsunami_starts[0] >= TSUNAMI_REQUEST_WINDOW_S:
+                self._tsunami_starts.popleft()
+            if len(self._tsunami_starts) < TSUNAMI_REQUEST_LIMIT:
+                self._tsunami_starts.append(now)
+                return
+            await sleep(TSUNAMI_REQUEST_WINDOW_S - (now - self._tsunami_starts[0]))
 
     def remember(self, key: _Key, etag: str | None, modified: str | None, body: bytes) -> None:
         old = self.validators.pop(key, None)
@@ -122,26 +140,33 @@ class JmaApi:
 
     async def _get(self, url: str, params: Any = None, conditional: bool = False) -> tuple[int, bytes]:
         shared = self.shared
-        # A reconnect needs a snapshot taken after its socket opened. Even an in-flight request
-        # from the previous connection can predate a missed message. The hub already fans these out.
-        if url in (URL_P2P_HISTORY, URL_P2P_TSUNAMI):
+        # A reconnect needs a snapshot taken after its socket opened. Even a GET already sent by
+        # another caller can miss a message. Tsunami callers can share a GET only until it is sent.
+        if url == URL_P2P_HISTORY:
             return await self._request(url, params, False)
+        tsunami = url == URL_P2P_TSUNAMI
+        conditional = conditional and not tsunami
         if shared is None:
             return await self._request(url, params, conditional)
         key = _key(url, params, conditional)
-        if (answer := shared.fresh_answer(key)) is not None:
+        if not tsunami and (answer := shared.fresh_answer(key)) is not None:
             shared.joined += 1
             return answer
-        if (under_way := shared.inflight.get(key)) is not None:
+        while (under_way := shared.inflight.get(key)) is not None:
             shared.joined += 1
             await asyncio.wait([under_way])  # a cancel of THIS caller ends the wait, not the other's request
             if not under_way.cancelled():
                 return under_way.result()  # (raises the request's error, as the request itself did)
-            return await self._request(url, params, conditional)  # its owner went: ask for ourselves
+            if not tsunami:
+                return await self._request(url, params, conditional)  # its owner went: ask for ourselves
+            # For tsunami, rejoin the queue so the replacement still uses the shared budget.
         # The request runs in the caller's task (no task of its own); the others wait on this future.
         under_way = asyncio.get_running_loop().create_future()
         shared.inflight[key] = under_way
         try:
+            if tsunami:
+                await shared.wait_for_tsunami_slot()
+                del shared.inflight[key]  # stop admitting callers before issuing this GET
             answer = await self._request(url, params, conditional)
         except BaseException as err:
             if isinstance(err, asyncio.CancelledError):
@@ -152,7 +177,7 @@ class JmaApi:
             raise
         else:
             under_way.set_result(answer)
-            if answer[0] == 200:  # an error or a 404 (a tile not on the CDN yet) is asked for again, never reused
+            if not tsunami and answer[0] == 200:  # a 404 or an error is never reused
                 shared.keep_fresh(key, *answer)
             return answer
         finally:

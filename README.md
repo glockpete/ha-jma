@@ -752,7 +752,7 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 | Nationwide city forecast (JMA) | 30 minutes | `INTERVAL_JAPAN` |
 | Hourly forecast (Open-Meteo) | 60 minutes | `INTERVAL_HOURLY` |
 | Heat index (Ministry of the Environment; the file of your prefecture, in season only) | 60 minutes | `INTERVAL_WBGT` |
-| Earthquakes, early warnings and tsunami information (P2P地震情報) | One WebSocket for all places (see [Known limits](#known-limits)). Each connection fetches fresh history and tsunami information for all places. A place joining later catches up separately. A failed request retries every minute while connected. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
+| Earthquakes, early warnings and tsunami information (P2P地震情報) | One WebSocket for all places (see [Known limits](#known-limits)). Each connection fetches fresh history and tsunami information for all places. A place joining later requests a fresh snapshot. Places can share a tsunami request until it starts. Tsunami requests share a budget of 10 per minute. A failed request retries every minute while connected. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
 | Expiry of a tsunami bulletin that was never cancelled (a clock tick, not a feed) | 10 minutes, for each entry. | `TSUNAMI_TICK` in `__init__.py` |
 
 **Requests the integration saves.** Every place shares one HTTP layer:

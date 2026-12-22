@@ -46,6 +46,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 - A missing municipality row can no longer clear an active warning or trigger a second alert when the row returns.
   The warning level shows `unknown` and the feed-problem sensor tracks the gap.
+- Tsunami snapshots share a request budget across places and reconnects. Places can share a queued request while
+  callers arriving after it starts get a fresh snapshot.
 - A rapid earthquake socket reconnect asks for fresh history and tsunami information. A place joining an open
   connection retries failed history requests until it catches up or the hub takes over.
 - Undated earthquake replays and undated replayed early-warning cancellations no longer affect live alerts.

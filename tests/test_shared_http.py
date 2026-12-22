@@ -247,9 +247,89 @@ async def test_a_quick_reconnect_reads_messages_published_since_the_last_connect
     api.answer = b'[{"id":"during-outage"}]'
     assert await api.get_json(url) == [{"id": "during-outage"}]
     assert api.calls == 2
-    # A late subscriber's request can also still be in flight when the socket reconnects.
-    await asyncio.gather(api.get_json(url), api.get_json(url))
-    assert api.calls == 4
+    if url == URL_P2P_HISTORY:
+        # An older history request that is still in flight cannot satisfy a reconnect.
+        await asyncio.gather(api.get_json(url), api.get_json(url))
+        assert api.calls == 4
+
+
+async def test_tsunami_catch_up_shares_only_a_request_that_has_not_started(monkeypatch) -> None:
+    shared = SharedHttp()
+    hub = JmaApi(MagicMock(), shared)
+    late = JmaApi(MagicMock(), shared)
+    started, finish = asyncio.Event(), asyncio.Event()
+    sent = 0
+
+    async def snapshot(_url, _params, conditional):
+        nonlocal sent
+        assert not conditional
+        sent += 1
+        if sent == 1:
+            started.set()
+            await finish.wait()
+            return 200, b'["old"]'
+        return 200, b'["fresh"]'
+
+    monkeypatch.setattr(hub, "_request", snapshot)
+    monkeypatch.setattr(late, "_request", snapshot)
+
+    first = asyncio.create_task(hub.get_json(URL_P2P_TSUNAMI))
+    try:
+        await started.wait()
+        assert await asyncio.gather(*(late.get_json(URL_P2P_TSUNAMI) for _ in range(10))) == [["fresh"]] * 10
+        assert sent == 2
+    finally:
+        finish.set()
+        assert await first == ["old"]
+
+
+async def test_staggered_tsunami_requests_wait_for_the_rolling_budget(monkeypatch) -> None:
+    clock = 0.0
+    api = _Slow(SharedHttp(now=lambda: clock), b"[]")
+    delays = []
+
+    async def advance(seconds: float) -> None:
+        nonlocal clock
+        if seconds:
+            delays.append(seconds)
+            # History must remain available while this feed is waiting for its quota.
+            assert await api.get_json(URL_P2P_HISTORY) == []
+            clock += seconds
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(api_module, "sleep", advance)
+    for _ in range(10):
+        assert await api.get_json(URL_P2P_TSUNAMI) == []
+        clock += 1.0
+    assert delays == [] and api.calls == 10
+    assert await api.get_json(URL_P2P_TSUNAMI) == []
+    assert delays == [50.0] and clock == 60.0 and api.calls == 12
+
+
+@pytest.mark.parametrize("cancel_owner", [True, False])
+async def test_a_cancelled_tsunami_caller_leaves_other_waiters_working(monkeypatch, cancel_owner) -> None:
+    api = _Slow(SharedHttp(), b"[]")
+    started, finish = asyncio.Event(), asyncio.Event()
+    sent = 0
+
+    async def snapshot(_url, _params, _conditional):
+        nonlocal sent
+        sent += 1
+        if sent == 1:
+            started.set()
+            await finish.wait()
+        return 200, b"[]"
+
+    monkeypatch.setattr(api, "_request", snapshot)
+    callers = [asyncio.create_task(api.get_json(URL_P2P_TSUNAMI)) for _ in range(3)]
+    await started.wait()
+    cancelled = callers.pop(0 if cancel_owner else 1)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    finish.set()
+    assert await asyncio.gather(*callers) == [[], []]
+    assert sent == (2 if cancel_owner else 1)
 
 
 async def test_an_error_or_a_404_is_never_reused() -> None:
