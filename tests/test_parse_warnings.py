@@ -78,6 +78,12 @@ def test_missing_area_is_level0_not_a_crash():
     assert aw.area_missing and aw.level == 0 and aw.warnings == []
 
 
+@pytest.mark.parametrize("status", [None, "", [], 0])
+def test_invalid_warning_status_cannot_be_mistaken_for_a_clearance(status):
+    with pytest.raises(JmaParseError, match="status"):
+        parse_area_warnings(_with_chiyoda({"VPWW55": [{"code": "43", "status": status}]}), AREA)
+
+
 def test_a_stale_file_is_a_parse_error():
     with pytest.raises(JmaParseError):
         parse_area_warnings(load_json("warning_stale_130000.json"), AREA)

@@ -59,6 +59,12 @@ def test_rain_arming_ignores_far_or_light_rain():
     assert arm.update(drizzle, t) is False
 
 
+@pytest.mark.parametrize("bad", [None, True, {}, float("inf"), 10**400])
+def test_unusable_hourly_temperatures_do_not_replace_a_good_forecast(bad):
+    with pytest.raises(JmaParseError):
+        parse_hourly({"hourly": {"time": ["2026-09-26T12:00"], "temperature_2m": [bad]}})
+
+
 def test_hourly_rows_from_sample():
     rows = parse_hourly(load_json("openmeteo_msm.json"))
     assert rows[0]["datetime"] == "2026-09-26T00:00:00+09:00"

@@ -102,9 +102,8 @@ class WarningLevelSensor(_CoordSensor[WarningsState]):
     @property
     def native_value(self) -> int | None:
         d = self.coordinator.data
-        # A file without the entry's area says nothing about it: 0 would read as "nothing in force" when in truth
-        # nothing is known. The attributes still carry area_missing.
-        return d.area.level if d and not d.area.area_missing else None
+        # A missing active bulletin leaves the maximum unknown, even if other bulletins still report.
+        return d.area.level if d and not d.area.missing_for() else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -124,6 +123,7 @@ class WarningLevelSensor(_CoordSensor[WarningsState]):
                 headline=headline,
                 report_time=d.area.report_time,
                 area_missing=d.area.area_missing,
+                unconfirmed_phenomena=sorted(d.area.unconfirmed_phenomena),
                 unknown_codes=d.area.unknown_codes,
             )
         return attrs

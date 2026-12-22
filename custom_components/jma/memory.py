@@ -116,7 +116,7 @@ def _clean_volcano(value: Any) -> dict[str, Any]:
 
 
 def _clean_rain(value: Any) -> dict[str, Any]:
-    """{"armed": bool, "dry_since": ISO-8601 string with offset | None}; anything else drops."""
+    """Arming state, a dry spell timestamp and the optional radar point identifier."""
     if not isinstance(value, dict) or not isinstance(value.get("armed"), bool):
         return {}
     raw_dry = value.get("dry_since")
@@ -128,7 +128,10 @@ def _clean_rain(value: Any) -> dict[str, Any]:
             parsed = None
         if parsed is not None and parsed.tzinfo is not None:
             dry_since = raw_dry
-    return {"armed": value["armed"], "dry_since": dry_since}
+    state = {"armed": value["armed"], "dry_since": dry_since}
+    if isinstance(point := value.get("point"), str) and len(point) == 64:
+        state["point"] = point
+    return state
 
 
 class AlertMemory:
@@ -200,6 +203,8 @@ class AlertMemory:
         Before Home Assistant has started nothing was delivered, and the queue that holds it goes with the entity:
         what was noted for the start is then not written at all, also when the start ends during the unload. (When it
         ends while the entity is still there, the entity sends its queue and the reloaded entry sends it again.)"""
+        if self._frozen is not None:
+            return  # a retry after a partial unload still has the original snapshot
         self._frozen = copy.deepcopy(self.data)
         if not self._running:
             self._unsaved = False

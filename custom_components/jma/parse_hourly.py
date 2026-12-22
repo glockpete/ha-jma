@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from .errors import JmaParseError
+from .parse_amedas import _reading
 
 if TYPE_CHECKING:
     from homeassistant.components.weather import Forecast
@@ -102,7 +103,10 @@ def parse_hourly(data: Any) -> list[Forecast]:
 
         def at(var: str, i: int, default: Any = None) -> Any:
             values = hourly.get(var) or []
-            return values[i] if i < len(values) else default  # a ragged array must not raise
+            value = values[i] if i < len(values) else default  # a ragged array must not raise
+            if value is not None and not _reading(value):
+                raise JmaParseError(f"open-meteo: invalid hourly.{var} at row {i}")
+            return value
 
         rows: list[Forecast] = []
         for i, when in enumerate(times):
@@ -118,6 +122,8 @@ def parse_hourly(data: Any) -> list[Forecast]:
             if row.get("native_temperature") is None:
                 continue  # beyond the model's horizon
             rows.append(row)
-    except (KeyError, TypeError, ValueError, AttributeError) as err:
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
         raise JmaParseError(f"open-meteo: {err!r}") from err
+    if not rows:
+        raise JmaParseError("open-meteo: no hourly temperatures")
     return rows

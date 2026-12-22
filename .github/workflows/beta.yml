@@ -29,7 +29,7 @@ jobs:
       - name: Install the test dependencies with the Home Assistant beta
         run: |
           pip install -r requirements_test.txt
-          pip install --pre --upgrade pytest-homeassistant
+          pip install --pre --upgrade "pytest-homeassistant[bluetooth]"
           pip show homeassistant pytest-homeassistant | grep -E '^(Name|Version)'
       # The same two coverage gates as tests.yml (95 % total, 95 % per module, both set in pyproject.toml).
       - name: Run the tests with the total coverage gate

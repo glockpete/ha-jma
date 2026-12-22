@@ -22,7 +22,7 @@ ruff check .
 
 `pytest-homeassistant` has the version number of the Home Assistant release it pins, and that release decides which
 Python you need; `.github/workflows/tests.yml` shows the one that is used in CI. To try the next Home Assistant, as
-`.github/workflows/beta.yml` does every day, run `pip install --pre --upgrade pytest-homeassistant` before `pytest`.
+`.github/workflows/beta.yml` does every day, run `pip install --pre --upgrade "pytest-homeassistant[bluetooth]"` before `pytest`.
 
 ## The tsunami coast table
 

@@ -9,10 +9,11 @@ from datetime import datetime, timedelta, timezone
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.jma.parse_nowcast import RainArming, rain_series
+from custom_components.jma.memory import _clean_rain
+from custom_components.jma.parse_nowcast import RainArming, rain_series, tile_for
 from custom_components.jma.parse_warnings import diff_warnings, parse_area_warnings
 
-from .conftest import AREA, mock_jma, setup
+from .conftest import AREA, LAT, LON, mock_jma, setup
 from .helpers import clone, load_json
 
 JST = timezone(timedelta(hours=9))
@@ -97,6 +98,27 @@ def _series(bands: list[int | None]):
         for m, b in zip(range(5, 65, 5), bands[1:], strict=False)
     ]
     return rain_series(BASE, frames)
+
+
+def test_rain_memory_follows_the_radar_pixel_across_reloads():
+    now = datetime(2026, 9, 26, 13, 0, tzinfo=JST)
+    coming = _series([0, 0, 3])
+    here = tile_for(LAT, LON, 10)
+    elsewhere = tile_for(34.7025, 135.4959, 10)
+    memory = {}
+    assert RainArming(memory=memory, point=here).update(coming, now)
+    stored = _clean_rain(memory)
+    assert not RainArming(memory=stored, point=here).update(coming, now)
+    assert RainArming(memory=stored, point=elsewhere).update(coming, now)
+
+
+def test_a_missing_observation_is_not_dry_and_does_not_consume_the_alert():
+    now = datetime(2026, 9, 26, 13, 0, tzinfo=JST)
+    memory = {}
+    assert not RainArming(memory=memory).update(_series([None, 0, 3]), now)
+    restored = RainArming(memory=memory)
+    assert restored.update(_series([0, 0, 3]), now + timedelta(minutes=5))
+    assert not restored.update(_series([0, 0, 3]), now + timedelta(minutes=10))
 
 
 def test_all_none_bands_do_not_re_arm():

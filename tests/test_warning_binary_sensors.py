@@ -122,3 +122,29 @@ async def test_advisory_only_phenomena_work_once_enabled(
     await _serve(tokyo, aioclient_mock, freezer, _r8([{"code": "21", "status": "発表"}]))
     dry = tokyo.states.get("binary_sensor.jma_chiyoda_dry_air_advisory")
     assert (dry.state, dry.attributes["name_ja"]) == ("on", "乾燥注意報")
+
+
+@pytest.mark.parametrize(("before", "change"), [([], "warning_issued"), ([{"code": "15", "status": "発表"}], "warning_raised")])
+async def test_a_missing_landslide_row_does_not_hide_a_wind_warning(
+    tokyo: HomeAssistant, aioclient_mock, entry, freezer, before, change
+) -> None:
+    landslide = "binary_sensor.jma_chiyoda_landslide_alert"
+    records = _r8(before)
+    bulletin = next(r for r in records if r["dataTypeCode"] == "VPWW56")
+    row = next(i for i in bulletin["warning"]["class20Items"] if i["areaCode"] == AREA)
+    row["kinds"] = [{"code": "49", "status": "発表"}]
+    mock_jma(aioclient_mock, warnings=records)
+    await setup(tokyo, entry)
+    assert tokyo.states.get(landslide).state == "on"
+    assert tokyo.states.get(WIND).state == ("on" if before else "off")
+
+    incomplete = _r8([{"code": "05", "status": "発表"}])
+    bulletin = next(r for r in incomplete if r["dataTypeCode"] == "VPWW56")
+    items = bulletin["warning"]["class20Items"]
+    bulletin["warning"]["class20Items"] = [i for i in items if i["areaCode"] != AREA]
+    await _serve(tokyo, aioclient_mock, freezer, incomplete)
+    assert tokyo.states.get(landslide).state == "unknown"
+    assert tokyo.states.get(WIND).state == "on"
+    assert tokyo.states.get(WIND).attributes["level"] == 3
+    assert tokyo.states.get(THUNDER).state == "off"
+    assert [(c.phenomenon, c.event_type) for c in entry.runtime_data.warnings.data.changes] == [("wind", change)]

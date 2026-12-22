@@ -6,6 +6,7 @@ empty tiles). Colours map to 8 rain bands (const.RAIN_PALETTE); transparent = no
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import math
@@ -158,10 +159,8 @@ class RainArming:
     """`rain_arriving` fires once per episode.
 
     Fires when rain (>= 1 mm/h) is forecast within 30 minutes while it is dry now. Re-arms
-    only after 60 minutes in which no frame of the series showed rain. A poll in which no frame
-    could be read at all (every band None) shows nothing: it is neither rain nor dry, so it ends
-    the dry stretch instead of adding to it (an hour of tile failures must not re-arm the
-    push in the middle of an episode).
+    only after 60 minutes with dry observations and no rain in the series. A missing current
+    tile breaks that stretch, even when the forecast tiles can be read.
     """
 
     def __init__(
@@ -169,8 +168,14 @@ class RainArming:
         lead_minutes: int = 30,
         rearm: timedelta = RAIN_REARM,
         memory: dict[str, Any] | None = None,
+        point: tuple[int, int, int, int] | None = None,
     ) -> None:
         self._memory: dict[str, Any] = memory if memory is not None else {}
+        # The episode belongs to one radar pixel. Keep no raw tile coordinates in alert memory.
+        # Older entries without a point keep their episode through the first upgrade.
+        self._point = hashlib.sha256(str(point).encode()).hexdigest() if point is not None else None
+        if self._point is not None and self._memory.get("point", self._point) != self._point:
+            self._memory.clear()
         self.dirty = False
         armed = self._memory.get("armed")
         self.armed: bool = armed if isinstance(armed, bool) else True
@@ -193,6 +198,8 @@ class RainArming:
             "armed": self.armed,
             "dry_since": self._dry_since.isoformat() if self._dry_since is not None else None,
         }
+        if self._point is not None:
+            state["point"] = self._point
         if self._memory != state:
             self._memory.clear()
             self._memory.update(state)
@@ -200,8 +207,8 @@ class RainArming:
 
     def update(self, summary: RainSummary, now: datetime) -> bool:
         wet = any((s["band"] or 0) >= RAIN_BAND_RAIN for s in summary.series)
-        unknown = all(s["band"] is None for s in summary.series)  # also true for an empty series
-        if wet or unknown:
+        observed = bool(summary.series) and summary.series[0]["band"] is not None
+        if wet or not observed:
             self._dry_since = None
         else:
             self._dry_since = self._dry_since or now
@@ -210,7 +217,7 @@ class RainArming:
         fired = False
         if summary.raining_now:
             self.armed = False  # this episode has started; no "arriving" push in the middle of it
-        elif self.armed and summary.minutes_to_rain is not None and summary.minutes_to_rain <= self._lead:
+        elif observed and self.armed and summary.minutes_to_rain is not None and summary.minutes_to_rain <= self._lead:
             self.armed = False
             fired = True
         self._sync_memory()

@@ -392,7 +392,8 @@ class EewTracker:
                   if s is not None and s not in (-1, 99)]
         return max(bounds) if bounds else 0
 
-    def _fresh_enough(self, event_id: str, issued: datetime | None, now: datetime, backfill: bool) -> bool:
+    def _fresh_enough(self, event_id: str, issued: datetime | None, now: datetime, backfill: bool,
+                      *, allow_old: bool = False) -> bool:
         """The age window. Reconnect replays can arrive on the live socket as well as backfill, so
         both are held to EEW_BACKFILL_MAX_AGE_S. A live message with no usable issue time has an
         unknown age and passes (the id dedupe stops a repeat); a replay without one cannot be aged.
@@ -413,7 +414,7 @@ class EewTracker:
                     "the clock of this host looks wrong", event_id, issued.isoformat(),
                     EEW_FUTURE_TOLERANCE_S // 60, now.isoformat())
             return False
-        if age > EEW_BACKFILL_MAX_AGE_S:
+        if age > EEW_BACKFILL_MAX_AGE_S and not allow_old:
             _LOGGER.debug("EEW %s ignored: issued %d s ago", event_id, age)
             return False
         return True
@@ -435,12 +436,8 @@ class EewTracker:
         self._alerted = {key: seen for key, seen in self._alerted.items() if now - seen[1] <= ALERTED_KEEP}
         issued = parse_p2p_time(_text(issue.get("time")))
         cancelled = msg.get("cancelled") is True
-        if cancelled and event_id in self._alerted:
-            # Cancellation for an already-alerted EEW must still be emitted on reconnect after 120 s.
-            if issued is not None and (now - issued).total_seconds() < -EEW_FUTURE_TOLERANCE_S:
-                self._fresh_enough(event_id, issued, now, backfill)
-                return []
-        elif not self._fresh_enough(event_id, issued, now, backfill):
+        # A delayed cancellation can close an announced EEW. The clock and replay timestamp checks still apply.
+        if not self._fresh_enough(event_id, issued, now, backfill, allow_old=cancelled and event_id in self._alerted):
             return []
         if event_id in self._cancelled:
             return []

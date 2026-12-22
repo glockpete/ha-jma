@@ -15,11 +15,19 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.jma.const import DOMAIN, URL_P2P_HISTORY, URL_P2P_TSUNAMI
 from custom_components.jma.parse_quake import QuakePlace
-from custom_components.jma.quake_ws import HUB_KEY, TSUNAMI_RETRY_S, QuakeClient, QuakeHub, async_subscribe
+from custom_components.jma.quake_ws import (
+    HISTORY_RETRY_S,
+    HUB_KEY,
+    TSUNAMI_RETRY_S,
+    QuakeClient,
+    QuakeHub,
+    async_subscribe,
+)
 
 from .test_tsunami import _HUB_RUN, NS, _FrameSocket, _warning_bulletin, _yield_loop
 
@@ -296,6 +304,82 @@ async def test_the_catch_up_of_one_entry_fetches_for_that_entry_alone_and_retrie
     assert client.last_quake is not None and client.tsunami.replayed
     assert calls.count(URL_P2P_HISTORY) == 1 and calls.count(URL_P2P_TSUNAMI) == 3
     assert waits == [TSUNAMI_RETRY_S, TSUNAMI_RETRY_S]
+
+
+async def test_an_older_hub_snapshot_cannot_finish_a_late_subscribers_catch_up() -> None:
+    pending = asyncio.Event()
+    release = asyncio.Event()
+
+    async def old_snapshot(url, params):
+        pending.set()
+        await release.wait()
+        return []
+
+    hub = QuakeHub(None, NS(get_json=old_snapshot))
+    hub.connected = True
+    early, _ = _client(None, None, TOKYO)
+    hub.subscribe(early)
+    old = asyncio.gather(hub._backfill_quakes(), hub._replay_tsunami_list())
+    await pending.wait()
+    hub._handle(FRAME, NOW)
+    late, rec = _client(None, _api([], history=[FRAME], tsunami=[_warning_bulletin()]), TOKYO)
+    hub.subscribe(late)
+    release.set()
+    await old
+    assert early.tsunami.replayed and not late.tsunami.replayed
+    with patch("custom_components.jma.quake_ws.dt_util.now", return_value=NOW):
+        await late.catch_up()
+    assert [name for name, _ in rec.events] == ["earthquake"]
+    assert late.tsunami.replayed
+
+
+async def test_late_subscriber_retries_bad_history_independently() -> None:
+    calls = []
+    replies = iter([{}, [None], [None, FRAME]])
+    waits = []
+
+    async def get_json(url, params):
+        calls.append(url)
+        return next(replies) if url == URL_P2P_HISTORY else []
+
+    async def wait(seconds):
+        waits.append(seconds)
+        assert len(waits) <= 2
+
+    client, rec = _client(None, NS(get_json=get_json), TOKYO)
+    client.connected = True
+    client._retry_sleep = wait
+    with patch("custom_components.jma.quake_ws.dt_util.now", return_value=NOW):
+        await client.catch_up()
+    assert calls.count(URL_P2P_TSUNAMI) == 1 and calls.count(URL_P2P_HISTORY) == 3
+    assert waits == [HISTORY_RETRY_S] * 2
+    assert [name for name, _ in rec.events] == ["earthquake"]
+
+
+@pytest.mark.parametrize("failed", [URL_P2P_HISTORY, URL_P2P_TSUNAMI])
+async def test_catch_up_yields_to_a_reconnect_during_retry(failed: str) -> None:
+    calls = []
+    client, _ = _client(None, _api(calls, history={} if failed == URL_P2P_HISTORY else [],
+                                   tsunami={} if failed == URL_P2P_TSUNAMI else []), TOKYO)
+    client.connected = True
+
+    async def reconnect(seconds):
+        await asyncio.sleep(0)
+        client.connection_changed(False, NOW)
+        client.connection_changed(True, None)
+        assert len(calls) <= 2
+
+    client._retry_sleep = reconnect
+    await client.catch_up()
+    assert calls.count(failed) == 1
+
+
+def test_an_undated_quake_replay_neither_alerts_nor_consumes_the_live_id() -> None:
+    client, rec = _client(None, None, TOKYO)
+    client.handle({**FRAME, "earthquake": {}}, NOW, backfill=True)
+    assert rec.events == []
+    client.handle(FRAME, NOW)
+    assert [name for name, _ in rec.events] == ["earthquake"]
 
 
 async def test_the_catch_up_stops_when_the_hub_has_replayed_the_list(hass: HomeAssistant) -> None:

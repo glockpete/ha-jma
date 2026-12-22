@@ -7,6 +7,7 @@ import asyncio
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -18,6 +19,8 @@ from custom_components.jma.api import FRESH_S, SHARED_KEY, JmaApi, SharedHttp, a
 from custom_components.jma.const import (
     DOMAIN,
     URL_JAPAN_FORECAST,
+    URL_P2P_HISTORY,
+    URL_P2P_TSUNAMI,
     URL_TYPHOON_TARGET,
     URL_VOLCANO_LIST,
     URL_VOLCANO_WARNINGS,
@@ -47,6 +50,22 @@ async def test_an_etag_is_sent_back_and_a_304_returns_the_kept_body(hass: HomeAs
     headers = _sent(aioclient_mock)[0]
     assert headers["If-None-Match"] == '"abc"' and headers["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
     assert shared.not_modified == 1
+
+
+async def test_a_late_304_does_not_restore_an_evicted_body(monkeypatch) -> None:
+    monkeypatch.setattr(api_module, "CONDITIONAL_MAX", 1)
+    shared = SharedHttp()
+    shared.remember((URL, "None", True), '"old"', None, b"old")
+    session = MagicMock()
+
+    async def reply():
+        shared.remember(("other", "None", True), '"new"', None, b"newer")
+        return MagicMock(status=HTTPStatus.NOT_MODIFIED, headers={})
+
+    session.get.return_value.__aenter__.side_effect = reply
+    assert await JmaApi(session, shared).get_text(URL) == "old"
+    assert list(shared.validators) == [("other", "None", True)]
+    assert shared._validator_bytes == len(b"newer")
 
 
 async def test_last_modified_alone_is_enough(hass: HomeAssistant, aioclient_mock) -> None:
@@ -218,6 +237,113 @@ async def test_two_entries_ask_for_the_nationwide_files_once(tokyo: HomeAssistan
 
 
 # ---------------------------------------------------------------- review of 0.9.0
+
+@pytest.mark.parametrize("url", [URL_P2P_HISTORY, URL_P2P_TSUNAMI])
+async def test_a_quick_reconnect_reads_messages_published_since_the_last_connection(url: str) -> None:
+    shared = SharedHttp(now=lambda: 0.0)
+    shared.users = 2
+    api = _Slow(shared, b"[]")
+    assert await api.get_json(url) == []
+    api.answer = b'[{"id":"during-outage"}]'
+    assert await api.get_json(url) == [{"id": "during-outage"}]
+    assert api.calls == 2
+    if url == URL_P2P_HISTORY:
+        # An older history request that is still in flight cannot satisfy a reconnect.
+        await asyncio.gather(api.get_json(url), api.get_json(url))
+        assert api.calls == 4
+
+
+async def test_tsunami_catch_up_shares_only_a_request_that_has_not_started(monkeypatch) -> None:
+    shared = SharedHttp()
+    hub = JmaApi(MagicMock(), shared)
+    late = JmaApi(MagicMock(), shared)
+    started, finish = asyncio.Event(), asyncio.Event()
+    sent = 0
+
+    async def snapshot(_url, _params, conditional):
+        nonlocal sent
+        assert not conditional
+        sent += 1
+        if sent == 1:
+            started.set()
+            await finish.wait()
+            return 200, b'["old"]'
+        return 200, b'["fresh"]'
+
+    monkeypatch.setattr(hub, "_request", snapshot)
+    monkeypatch.setattr(late, "_request", snapshot)
+
+    first = asyncio.create_task(hub.get_json(URL_P2P_TSUNAMI))
+    try:
+        await started.wait()
+        assert await asyncio.gather(*(late.get_json(URL_P2P_TSUNAMI) for _ in range(10))) == [["fresh"]] * 10
+        assert sent == 2
+    finally:
+        finish.set()
+        assert await first == ["old"]
+
+
+@pytest.mark.parametrize("reload_last_entry", [False, True])
+async def test_staggered_tsunami_requests_wait_for_the_rolling_budget(monkeypatch, reload_last_entry) -> None:
+    clock = 0.0
+    monkeypatch.setattr(api_module, "time", MagicMock(monotonic=lambda: clock))
+    api = _Slow(SharedHttp(), b"[]")
+    domain_data = {}
+    delays = []
+
+    async def ask():
+        if not reload_last_entry:
+            return await api.get_json(URL_P2P_TSUNAMI)
+        api.shared, release = async_shared_http(domain_data)
+        try:
+            return await api.get_json(URL_P2P_TSUNAMI)
+        finally:
+            release()
+            assert SHARED_KEY not in domain_data
+
+    async def advance(seconds: float) -> None:
+        nonlocal clock
+        if seconds:
+            delays.append(seconds)
+            # History must remain available while this feed is waiting for its quota.
+            assert await api.get_json(URL_P2P_HISTORY) == []
+            clock += seconds
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(api_module, "sleep", advance)
+    for _ in range(10):
+        assert await ask() == []
+        clock += 1.0
+    assert delays == [] and api.calls == 10
+    assert await ask() == []
+    assert delays == [50.0] and clock == 60.0 and api.calls == 12
+
+
+@pytest.mark.parametrize("cancel_owner", [True, False])
+async def test_a_cancelled_tsunami_caller_leaves_other_waiters_working(monkeypatch, cancel_owner) -> None:
+    api = _Slow(SharedHttp(), b"[]")
+    started, finish = asyncio.Event(), asyncio.Event()
+    sent = 0
+
+    async def snapshot(_url, _params, _conditional):
+        nonlocal sent
+        sent += 1
+        if sent == 1:
+            started.set()
+            await finish.wait()
+        return 200, b"[]"
+
+    monkeypatch.setattr(api, "_request", snapshot)
+    callers = [asyncio.create_task(api.get_json(URL_P2P_TSUNAMI)) for _ in range(3)]
+    await started.wait()
+    cancelled = callers.pop(0 if cancel_owner else 1)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    finish.set()
+    assert await asyncio.gather(*callers) == [[], []]
+    assert sent == (2 if cancel_owner else 1)
+
 
 async def test_an_error_or_a_404_is_never_reused() -> None:
     """A 503 of JMA or a tile not on the CDN yet (404) is asked for again by the next entry, not served for 30 s."""

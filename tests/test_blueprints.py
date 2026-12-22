@@ -57,6 +57,13 @@ def test_every_blueprint_is_valid_and_documented() -> None:
         assert f"blueprints/automation/jma/{name}" in README, name
 
 
+async def test_eew_without_a_magnitude_uses_the_unknown_marker(hass: HomeAssistant) -> None:
+    calls = await _automation(hass, "eew.yaml")
+    await _fire(hass, "2026-09-26T03:00:01.000+00:00", event_type="eew", predicted_scale=40,
+                predicted_shindo="4", areas=["東京都２３区"], hypocenter=None)
+    assert len(calls) == 1 and "M?)" in calls[0].data["message"]
+
+
 async def test_eew_runs_for_a_strong_enough_warning(hass: HomeAssistant) -> None:
     calls = await _automation(hass, "eew.yaml", min_scale="45")
     await _fire(hass, "2026-09-26T03:00:01.000+00:00", event_type="eew", predicted_scale=40, predicted_shindo="4",

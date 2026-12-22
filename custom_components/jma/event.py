@@ -67,10 +67,12 @@ class JmaAlerts(JmaEntity, EventEntity):
         self.async_on_remove(self._teardown)
 
     @callback
-    def _listen(self) -> None:
-        """Take alerts from the dispatcher (again, after an unload that failed)."""
+    def _listen(self, deferred: list[tuple[str, dict[str, Any]]] | None = None) -> None:
+        """After a failed unload, also deliver alerts held while the queue drained."""
         if self._unsub_alerts is None:
             self._unsub_alerts = async_dispatcher_connect(self.hass, signal_alert(self._entry_id), self._enqueue)
+        for event_type, payload in deferred or ():
+            self._enqueue(event_type, payload)
 
     @callback
     def _stop_listening(self) -> None:

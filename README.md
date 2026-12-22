@@ -492,8 +492,8 @@ is installed. In the entity ids below, `<place>` is the lower-case English name 
 | Entity | What it shows |
 |---|---|
 | `weather.jma_<place>` | Current conditions from the two AMeDAS stations and the rain nowcast. A daily forecast from JMA's forecast file, with JMA's weekly file for the later days. An hourly forecast from Open-Meteo (JMA's MSM model). |
-| `sensor.jma_<place>_warning_level` | The highest warning level in force for the municipality: 0 when nothing is in force, otherwise 2 to 5. The warnings themselves are in the attributes. The state is `unknown` when JMA's warnings file has no row for the municipality (the attribute `area_missing` is then `true`), because 0 would read as "nothing in force". |
-| `binary_sensor.jma_<place>_<phenomenon>_alert` and `_advisory` | One per phenomenon, 16 in all. `_alert` for the seven that can reach warning level: `heavy_rain`, `landslide`, `storm_surge`, `wind`, `snowstorm`, `heavy_snow`, `high_wave`. It is on while a warning or an advisory of that phenomenon is in force. `_advisory` for the nine that only ever have an advisory: `thunderstorm`, `snowmelt`, `dense_fog`, `dry_air`, `avalanche`, `low_temperature`, `frost`, `icing`, `snow_accretion`. The state shows as *In force* or *None* (発表中 / なし). The attributes give the highest `level` in force (0, or 2 to 5), its `name_ja`, `name_en` and `status`, and every code in force (`codes`). The state is `unknown`, with `level` null and `area_missing` true, when JMA's warnings file has no row for the municipality. Of the advisory-only sensors, only thunderstorm starts enabled. Entity ids are always the English names, for example `binary_sensor.jma_<place>_heavy_rain_alert`. In an automation, trigger on `from: "off"` `to: "on"`: after a restart or a long outage the sensor passes through `unavailable`, and a plain `to: "on"` would fire again. |
+| `sensor.jma_<place>_warning_level` | The highest warning level in force for the municipality, from 2 to 5, or 0 when none is in force. The state becomes `unknown` when the municipality disappears from the file (`area_missing`) or an active warning loses its row (`unconfirmed_phenomena`). Confirmed warnings remain in the `warnings` attribute and can still trigger alerts. A missing row does not trigger `warning_cleared`. |
+| `binary_sensor.jma_<place>_<phenomenon>_alert` and `_advisory` | One per phenomenon, 16 in all. `_alert` for the seven that can reach warning level: `heavy_rain`, `landslide`, `storm_surge`, `wind`, `snowstorm`, `heavy_snow`, `high_wave`. It is on while a warning or an advisory of that phenomenon is in force. `_advisory` for the nine that only ever have an advisory: `thunderstorm`, `snowmelt`, `dense_fog`, `dry_air`, `avalanche`, `low_temperature`, `frost`, `icing`, `snow_accretion`. The state shows as *In force* or *None* (発表中 / なし). The attributes give the highest `level` in force (0, or 2 to 5), its `name_ja`, `name_en` and `status`, and every code in force (`codes`). The state is `unknown`, with `level` null and `area_missing` true, when the municipality disappears or the bulletin for that active warning loses the municipality row. Other phenomena continue to update. Of the advisory-only sensors, only thunderstorm starts enabled. Entity ids are always the English names, for example `binary_sensor.jma_<place>_heavy_rain_alert`. In an automation, trigger on `from: "off"` `to: "on"`: after a restart or a long outage the sensor passes through `unavailable`, and a plain `to: "on"` would fire again. |
 | `sensor.jma_<place>_warning_outlook` | The highest warning level that JMA's 3-hourly risk outlook expects for the municipality. |
 | `sensor.jma_<place>_overview` | JMA's text overview of the weather for the office, in Japanese. |
 | `sensor.jma_<place>_japan` | The nationwide city forecast (22 offices) for today and tomorrow. Disabled by default (see [Disabled and diagnostic entities](#disabled-and-diagnostic-entities)). |
@@ -667,6 +667,9 @@ numbers of the [table](#volcanoes), and `kind_code` says which grade it was.
 
 ### After a restart
 
+Rain alerts remember the current episode across restarts and reloads. Moving to another radar pixel resets this
+memory. If the current tile is missing, the integration waits for a dry observation before announcing arriving rain.
+
 Typhoon stages, heat alerts, tsunami information and volcano levels are remembered across restarts, so a restart
 does not announce them again. A volcano whose level changed while Home Assistant was down is announced once after the
 restart. Earthquakes, early warnings and warnings are not remembered, on purpose: they are announced
@@ -749,7 +752,7 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 | Nationwide city forecast (JMA) | 30 minutes | `INTERVAL_JAPAN` |
 | Hourly forecast (Open-Meteo) | 60 minutes | `INTERVAL_HOURLY` |
 | Heat index (Ministry of the Environment; the file of your prefecture, in season only) | 60 minutes | `INTERVAL_WBGT` |
-| Earthquakes, early warnings and tsunami information (P2P地震情報) | Pushed. One WebSocket for all places (see [Known limits](#known-limits)). The recent history and the tsunami list are read once on every connect and replayed to every place. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
+| Earthquakes, early warnings and tsunami information (P2P地震情報) | One WebSocket for all places (see [Known limits](#known-limits)). Each connection fetches fresh history and tsunami information for all places. A place joining later requests a fresh snapshot. Places can share a tsunami request until it starts. Tsunami requests share a budget of 10 per minute. A failed request retries every minute while connected. | `URL_P2P_WS`, `URL_P2P_HISTORY`, `URL_P2P_TSUNAMI` |
 | Expiry of a tsunami bulletin that was never cancelled (a clock tick, not a feed) | 10 minutes, for each entry. | `TSUNAMI_TICK` in `__init__.py` |
 
 **Requests the integration saves.** Every place shares one HTTP layer:
@@ -757,7 +760,8 @@ The sensor also has `connected`: whether the connection to P2P地震情報 is op
 - A text or JSON file that JMA (or another service) sends with an `ETag` or a `Last-Modified` header is asked for
   again with `If-None-Match` / `If-Modified-Since`. An unchanged file then answers `304 Not Modified` with no body,
   and the integration uses the copy it kept (at most 64 files and 16 MB).
-- Two places that ask for the same file at the same moment send one request.
+- Two places that ask for the same file at the same moment send one request. Earthquake history and the tsunami
+  list are exceptions. The shared socket fetches both afresh on each connection so it can catch up after a short outage.
 - With two or more places, a file one place fetched is reused by the others for 30 seconds (half the shortest poll,
   so no place's own next poll is answered from its last one). Only a good answer is reused: an error or a `404` is
   asked for again. The nationwide files
@@ -782,7 +786,7 @@ when any feed is a problem.
 
 | Attribute | Condition | Constant |
 |---|---|---|
-| `warnings` | The warnings file was not fetched for 10 minutes. Or JMA's JSON file is behind the XML feed. Or the XML cross-check was not fetched for 30 minutes. | `WARNINGS_MAX_SILENCE`, `XML_MAX_SILENCE` in `binary_sensor.py` |
+| `warnings` | The municipality is missing from the file or a bulletin for an active warning, the file has not arrived for 10 minutes, the JSON file lags behind the XML feed, or the XML cross-check has failed for 30 minutes. | `WARNINGS_MAX_SILENCE`, `XML_MAX_SILENCE` in `binary_sensor.py` |
 | `amedas` | No AMeDAS observation is newer than 40 minutes. | `HEALTH_AMEDAS_MAX_AGE` |
 | `amedas_station` | One of the two stations has answered nothing for more than 40 minutes while the other answers. | `HEALTH_AMEDAS_MAX_AGE` |
 | `hourly` | The hourly forecast was not fetched for 3 hours. | `HEALTH_HOURLY_MAX_AGE` |
