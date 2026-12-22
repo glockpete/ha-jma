@@ -50,7 +50,8 @@ and the project uses [semantic versioning](https://semver.org/).
   connection retries failed history requests until it catches up or the hub takes over.
 - Undated earthquake replays and undated replayed early-warning cancellations no longer affect live alerts.
   The early-warning blueprint shows `M?` when a simulation omits magnitude.
-- Reloading during an alert burst no longer records undelivered alerts as sent. A failed unload delivers held alerts.
+- Reloading during an alert burst no longer records undelivered alerts as sent. A failed unload delivers held alerts
+  if the event platform is still loaded. Cancellation or a retry after event teardown keeps undelivered alerts eligible for replay.
 - Rain alerts require a current observation. Moving to another radar pixel starts a new rain episode.
 - Invalid or empty hourly forecasts follow the normal last-good-data policy. Late HTTP 304 responses respect cache limits.
 

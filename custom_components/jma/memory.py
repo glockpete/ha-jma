@@ -203,6 +203,8 @@ class AlertMemory:
         Before Home Assistant has started nothing was delivered, and the queue that holds it goes with the entity:
         what was noted for the start is then not written at all, also when the start ends during the unload. (When it
         ends while the entity is still there, the entity sends its queue and the reloaded entry sends it again.)"""
+        if self._frozen is not None:
+            return  # a retry after a partial unload still has the original snapshot
         self._frozen = copy.deepcopy(self.data)
         if not self._running:
             self._unsaved = False

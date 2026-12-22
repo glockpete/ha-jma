@@ -296,7 +296,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: JmaConfigEntry) -> bool
             reopen = runtime.extra.get("alerts_reopen")
             if reopen is not None:
                 reopen(deferred)
-            runtime.memory.unfreeze()
+                runtime.memory.unfreeze()
+            # If the event platform already went, nothing delivered the held alerts. Keep the snapshot frozen.
     return unloaded
 
 

@@ -25,7 +25,8 @@ from datetime import UTC, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
@@ -326,6 +327,43 @@ async def test_a_failed_unload_unfreezes_the_memory(
     await _after_the_delay(hass, freezer)
     assert hass_storage[key]["data"]["heat"] == ["20260101", "20260102"]
     assert await hass.config_entries.async_unload(entry.entry_id)  # the entry is still loaded and unloads for real
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a_partial_unload_keeps_undelivered_alerts_out_of_storage(
+        tokyo: HomeAssistant, aioclient_mock, entry, freezer, hass_storage, cancelled: bool) -> None:
+    msg = await _loaded(tokyo, aioclient_mock, entry, freezer)
+    rt = entry.runtime_data
+    rt.memory.heat.append("20250101")
+    rt.memory.save()
+    unload_platforms = tokyo.config_entries.async_unload_platforms
+
+    async def stop_after_event_teardown(config_entry, _platforms) -> bool:
+        assert await unload_platforms(config_entry, [Platform.EVENT])
+        assert "alerts_reopen" not in rt.extra
+        rt.quake.handle(msg, dt_util.now())
+        assert rt.memory.tsunami["active"]
+        if cancelled:
+            raise asyncio.CancelledError
+        return False
+
+    with patch.object(tokyo.config_entries, "async_unload_platforms", stop_after_event_teardown):
+        if cancelled:
+            with pytest.raises(asyncio.CancelledError):
+                await async_unload_entry(tokyo, entry)
+        else:
+            assert not await async_unload_entry(tokyo, entry)
+
+    # An earlier save still writes. The bulletin arrived after teardown and must stay eligible for replay.
+    await _after_the_delay(tokyo, freezer)
+    key = f"jma.{entry.entry_id}.alert_memory"
+    assert hass_storage[key]["data"]["heat"] == ["20250101"]
+    assert hass_storage[key]["data"]["tsunami"] == {}
+
+    # A second unload must flush the original snapshot, even if the trackers have seen more since then.
+    with patch.object(tokyo.config_entries, "async_unload_platforms", AsyncMock(return_value=True)):
+        assert await async_unload_entry(tokyo, entry)
+    assert hass_storage[key]["data"]["tsunami"] == {}
 
 
 async def test_an_alert_saved_before_the_unload_is_still_flushed(
