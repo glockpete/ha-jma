@@ -57,7 +57,7 @@ class SharedHttp:
     """What the entries of one Home Assistant share: validators and bodies for conditional GETs, the requests under
     way, and the answers of the last FRESH_S. `users` is the number of entries (async_shared_http)."""
 
-    def __init__(self, now: Callable[[], float] | None = None) -> None:
+    def __init__(self, now: Callable[[], float] | None = None, *, tsunami_starts: deque[float] | None = None) -> None:
         self.users = 0
         # Monotonic: a clock step (NTP) can neither lengthen nor shorten the reuse window. Looked up at call time, so a
         # test that freezes time.monotonic sees its frozen clock.
@@ -68,7 +68,7 @@ class SharedHttp:
         self.inflight: dict[_Key, asyncio.Future[tuple[int, bytes]]] = {}
         self.fresh: OrderedDict[_Key, tuple[float, int, bytes]] = OrderedDict()
         self._fresh_bytes = 0
-        self._tsunami_starts: deque[float] = deque()
+        self._tsunami_starts = tsunami_starts if tsunami_starts is not None else deque[float]()
         self.not_modified = 0  # 304 answers served from the kept body (diagnostics)
         self.joined = 0  # requests answered by another entry's request or answer (diagnostics)
 
@@ -267,14 +267,16 @@ class JmaApi:
 
 
 SHARED_KEY = "http"  # hass.data[DOMAIN][SHARED_KEY]: the SharedHttp while an entry uses it
+_TSUNAMI_STARTS_KEY = "tsunami_request_starts"
 
 
 def async_shared_http(data: dict[str, Any]) -> tuple[SharedHttp, Callable[[], None]]:
     """The SharedHttp of `data` (hass.data[DOMAIN]) for one more entry, and the release of it. The last entry to go
-    drops it, kept bodies and all."""
+    drops cached bodies and requests. The small tsunami budget survives a final-entry reload."""
     shared: SharedHttp | None = data.get(SHARED_KEY)
     if shared is None:
-        shared = data[SHARED_KEY] = SharedHttp()
+        starts: deque[float] = data.setdefault(_TSUNAMI_STARTS_KEY, deque())
+        shared = data[SHARED_KEY] = SharedHttp(tsunami_starts=starts)
     shared.users += 1
     released = False
 

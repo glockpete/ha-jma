@@ -283,10 +283,23 @@ async def test_tsunami_catch_up_shares_only_a_request_that_has_not_started(monke
         assert await first == ["old"]
 
 
-async def test_staggered_tsunami_requests_wait_for_the_rolling_budget(monkeypatch) -> None:
+@pytest.mark.parametrize("reload_last_entry", [False, True])
+async def test_staggered_tsunami_requests_wait_for_the_rolling_budget(monkeypatch, reload_last_entry) -> None:
     clock = 0.0
-    api = _Slow(SharedHttp(now=lambda: clock), b"[]")
+    monkeypatch.setattr(api_module, "time", MagicMock(monotonic=lambda: clock))
+    api = _Slow(SharedHttp(), b"[]")
+    domain_data = {}
     delays = []
+
+    async def ask():
+        if not reload_last_entry:
+            return await api.get_json(URL_P2P_TSUNAMI)
+        api.shared, release = async_shared_http(domain_data)
+        try:
+            return await api.get_json(URL_P2P_TSUNAMI)
+        finally:
+            release()
+            assert SHARED_KEY not in domain_data
 
     async def advance(seconds: float) -> None:
         nonlocal clock
@@ -299,10 +312,10 @@ async def test_staggered_tsunami_requests_wait_for_the_rolling_budget(monkeypatc
 
     monkeypatch.setattr(api_module, "sleep", advance)
     for _ in range(10):
-        assert await api.get_json(URL_P2P_TSUNAMI) == []
+        assert await ask() == []
         clock += 1.0
     assert delays == [] and api.calls == 10
-    assert await api.get_json(URL_P2P_TSUNAMI) == []
+    assert await ask() == []
     assert delays == [50.0] and clock == 60.0 and api.calls == 12
 
 
